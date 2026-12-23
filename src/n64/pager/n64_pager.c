@@ -740,6 +740,11 @@ void n64_pager_discard(uint32_t va, uint32_t len) {
     }
 }
 
+int n64_pager_resident(uint32_t va) {
+    const int32_t page = va_page(va);
+    return page >= 0 && s_pte[page] != NO_FRAME;
+}
+
 void n64_pager_get_stats(n64_pager_stats_t* out) { *out = s_stats; }
 
 // libdragon's entry point calls __do_global_ctors, which the link redirects

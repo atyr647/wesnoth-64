@@ -45,7 +45,6 @@ uint32_t s_size = 0;              // heap bytes (0 = no virtual heap)
 uint32_t s_top  = 0;              // next unassigned page (index)
 bool     s_init = false;
 uint8_t  s_page_kind[kMaxPages];  // 0 unused, 1..64 small class+1, 0xFF large
-void*    s_small_free[kClasses];
 
 void init() {
     if (s_init) return;
@@ -78,26 +77,73 @@ uint8_t* take_pages(uint32_t n, uint8_t kind) {
 }
 
 // ---------------------------------------------------------------- small
+// The free lists live per page, so an allocation can be taken from a page that
+// is in RAM: one list per size class threads freed objects all over the heap,
+// and popping it then faults in whichever page the last free happened to hit.
+// The bookkeeping is resident; page numbers and object offsets are stored + 1
+// (0 = none). A page's never-used tail is handed out by a bump counter, so a
+// new or emptied page is not written until it is allocated from.
+constexpr int kProbe = 16;           // pages with room looked at for a resident one
+
+uint16_t s_free_head[kMaxPages];     // freed objects of a page (offset / 8 + 1)
+uint16_t s_bump[kMaxPages];          // objects handed out from the tail so far
+uint16_t s_used[kMaxPages];          // live objects
+uint16_t s_next[kMaxPages];          // next/previous page of the class with room
+uint16_t s_prev[kMaxPages];
+uint16_t s_partial[kClasses];        // first page of each class with room
+
+void partial_link(uint32_t page, uint32_t cls) {
+    s_prev[page] = 0;
+    s_next[page] = s_partial[cls];
+    if (s_partial[cls]) s_prev[s_partial[cls] - 1] = static_cast<uint16_t>(page + 1);
+    s_partial[cls] = static_cast<uint16_t>(page + 1);
+}
+void partial_unlink(uint32_t page, uint32_t cls) {
+    if (s_prev[page]) s_next[s_prev[page] - 1] = s_next[page]; else s_partial[cls] = s_next[page];
+    if (s_next[page]) s_prev[s_next[page] - 1] = s_prev[page];
+}
+
 void* small_alloc(uint32_t cls) {
-    void* p = s_small_free[cls];
-    if (!p) {
-        const uint32_t size = (cls + 1) * 8;
+    const uint32_t size = (cls + 1) * 8;
+    const uint32_t count = kPage / size;
+    uint32_t pick = s_partial[cls];
+    uint32_t q = pick;
+    for (int i = 0; q && i < kProbe; ++i, q = s_next[q - 1]) {
+        if (n64_pager_resident(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(page_addr(q - 1))))) {
+            pick = q;
+            break;
+        }
+    }
+    if (!pick) {
         uint8_t* slab = take_pages(1, static_cast<uint8_t>(cls + 1));
         if (!slab) return nullptr;
-        // Thread the slab's objects onto the free list (in address order).
-        const uint32_t count = kPage / size;
-        for (uint32_t i = 0; i < count; ++i) {
-            void* obj = slab + i * size;
-            *static_cast<void**>(obj) = (i + 1 < count) ? slab + (i + 1) * size : nullptr;
-        }
-        p = slab;
+        pick = page_of(slab) + 1;
+        partial_link(pick - 1, cls);
     }
-    s_small_free[cls] = *static_cast<void**>(p);
+    const uint32_t page = pick - 1;
+    void* p;
+    if (s_free_head[page]) {
+        p = page_addr(page) + (s_free_head[page] - 1) * 8u;
+        s_free_head[page] = *static_cast<uint16_t*>(p);
+    } else {
+        p = page_addr(page) + s_bump[page]++ * size;
+    }
+    ++s_used[page];
+    if (!s_free_head[page] && s_bump[page] == count) partial_unlink(page, cls);
     return p;
 }
 void small_free(void* p, uint32_t cls) {
-    *static_cast<void**>(p) = s_small_free[cls];
-    s_small_free[cls] = p;
+    const uint32_t page = page_of(p);
+    const bool was_full = !s_free_head[page] && s_bump[page] == kPage / ((cls + 1) * 8);
+    *static_cast<uint16_t*>(p) = s_free_head[page];
+    s_free_head[page] = static_cast<uint16_t>((static_cast<uint8_t*>(p) - page_addr(page)) / 8 + 1);
+    if (was_full) partial_link(page, cls);
+    if (--s_used[page] == 0) {
+        // Nothing live: the pager need not keep or swap the page's contents.
+        s_free_head[page] = 0;
+        s_bump[page] = 0;
+        n64_pager_discard(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(page_addr(page))), kPage);
+    }
 }
 
 // ---------------------------------------------------------------- large
@@ -437,8 +483,10 @@ extern "C" void n64_vheap_report(size_t failed_request) {
     for (int i = 0; i < kBins; ++i)
         for (Block* b = s_bins[i]; b; b = b->next) { free_large += b->size(); ++free_blocks; }
     uint64_t free_small = 0;
-    for (uint32_t c = 0; c < kClasses; ++c)
-        for (void* p = s_small_free[c]; p; p = *static_cast<void**>(p)) free_small += (c + 1) * 8;
+    for (uint32_t i = 0; i < s_top; ++i) {
+        const uint8_t kind = s_page_kind[i];
+        if (kind != kLarge && kind != kUnused) free_small += (kPage / (kind * 8u) - s_used[i]) * (kind * 8u);
+    }
     std::fprintf(stderr, "[vheap] request %u failed: %u/%u pages used (small %u, large %u); "
                  "free in large blocks %u KiB (%u blocks), in small slabs %u KiB\n",
                  (unsigned)failed_request, (unsigned)s_top, (unsigned)(s_size / kPage),

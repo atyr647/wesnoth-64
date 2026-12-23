@@ -64,6 +64,8 @@ uint32_t n64_pager_heap_size(void);
 // Tell the pager that the heap pages wholly inside [va, va + len) are free:
 // they are dropped without write-back and read as zero when next touched.
 void n64_pager_discard(uint32_t va, uint32_t len);
+// Non-zero when the page holding `va` is in a RAM frame.
+int n64_pager_resident(uint32_t va);
 
 // Lend the pager 1.5 MiB more frames from the physical heap (returns bytes
 // taken, 0 if not possible) / take them back.
