@@ -250,10 +250,17 @@ static uint16_t s_slot[MAX_PAGES];             // first unit of the page's slot 
 static uint8_t  s_sunits[MAX_PAGES];           // units the slot spans
 static uint16_t s_clen[MAX_PAGES];             // compressed bytes (CS_RAW: uncompressed)
 static uint32_t s_csum[MAX_PAGES];             // checksum of the stored bytes (integrity check)
+// A diagnostic only (-DN64_SWAP_VERIFY=ON): summing every page written and
+// read back costs a noticeable part of each swap fault.
 static inline uint32_t cs_checksum(const uint8_t* p, uint32_t n) {
+#ifdef N64_SWAP_VERIFY
     uint32_t a = 1, b = 0;                     // Adler-style, cheap next to LZ4
     for (uint32_t i = 0; i < n; ++i) { a += p[i]; b += a; if ((i & 2047) == 2047) { a %= 65521u; b %= 65521u; } }
     return ((b % 65521u) << 16) | (a % 65521u);
+#else
+    (void)p; (void)n;
+    return 0;
+#endif
 }
 // PI DMA transfers are kept to whole 8-byte multiples (the slot always has room).
 static inline uint32_t cs_dma_len(uint32_t n) { return (n + 7u) & ~7u; }
