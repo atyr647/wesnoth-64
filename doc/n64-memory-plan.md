@@ -97,6 +97,7 @@ movement, AI, WML events, Lua) stays the engine's own source.
 | allocator walk fix | ~349 s | 1240 s | 296 s |
 | + swap checksum off | ~320 s | 1109 s | 261 s |
 | + per-page small free lists | ~290 s | 886 s | 198 s |
+| + LZ4 acceleration 8 (was 2) | ~274 s | 852 s | 179 s |
 
 4 KiB pages crash at boot: the VR4300 data cache (8 KiB, virtually indexed)
 aliases below 8 KiB pages; it would need page colouring.

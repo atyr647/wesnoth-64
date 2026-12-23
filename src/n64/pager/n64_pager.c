@@ -370,7 +370,7 @@ static void cs_store(uint32_t page, const uint8_t* src) {
     s_cz_in += PG_SIZE;
     if (i == PG_SIZE / 8) { cs_release(page); s_clen[page] = 0; ++s_cz_zero; return; }   // zero page
     int n = LZ4_compress_fast_extState(&s_lz4_state, (const char*)src, (char*)s_cbuf, PG_SIZE,
-                                       (int)sizeof s_cbuf - 16, 2);
+                                       (int)sizeof s_cbuf - 16, 8);
     const uint8_t* data = s_cbuf;
     if (n <= 0 || n > (int)(PG_SIZE - CS_UNIT)) { n = PG_SIZE; s_clen[page] = CS_RAW; data = src; }
     else s_clen[page] = (uint16_t)n;
