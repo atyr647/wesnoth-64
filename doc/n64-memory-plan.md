@@ -100,6 +100,8 @@ movement, AI, WML events, Lua) stays the engine's own source.
 | + LZ4 acceleration 8 (was 2) | ~274 s | 852 s | 179 s |
 | + pager borrows idle texture memory (64-96 more frames) | ~290 s | 699 s | |
 | + units share their type's animation list | ~286 s | 586 s | |
+| + title config not rebuilt when choosing the campaign | ~270 s | 565 s | |
+| + baked names grouped at the front of the image | ~267 s | 555 s | |
 
 The loan had never worked (the loading screen's textures filled the budget,
 and one 1.5 MiB block was never free). Releasing the draw target as well
@@ -111,3 +113,6 @@ then `store_npcs` stores each one away again.
 
 4 KiB pages crash at boot: the VR4300 data cache (8 KiB, virtually indexed)
 aliases below 8 KiB pages; it would need page colouring.
+
+Open: one `--n64-check-frozen` run stopped with an RSP crash (rspq_syncpoint_wait
+timeout) on the loading screen. A repeat of the same ROM passed all checks.
