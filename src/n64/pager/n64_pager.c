@@ -588,6 +588,49 @@ static int emulate_cvt_from_long(exception_t* ex) {
 
 static uint64_t s_pager_ticks;   // time spent in pager_exception (faults, swap)
 
+// Fault attribution (with the watchdog's profile): which instruction loaded
+// which kind of page, and what that cost. Keyed by (PC bucket | kind).
+enum { FK_CODE, FK_SWAPIN, FK_FRESH };
+#define FAULT_SLOTS 2048u
+static struct { uint32_t key, ra, n, ticks; } s_fault[FAULT_SLOTS];
+static uint32_t s_fault_kind_n[3];
+static uint64_t s_fault_kind_ticks[3];
+static int s_fault_on;
+
+static void fault_note(uint32_t pc, uint32_t ra, int kind, uint32_t ticks) {
+    ++s_fault_kind_n[kind];
+    s_fault_kind_ticks[kind] += ticks;
+    const uint32_t key = (pc & ~15u) | (uint32_t)kind | 4u;
+    uint32_t h = (key >> 2) * 2654435761u >> 21;          // 11 bits
+    for (uint32_t i = 0; i < 16; ++i, h = (h + 1) & (FAULT_SLOTS - 1)) {
+        if (s_fault[h].key == key || !s_fault[h].key) {
+            s_fault[h].key = key; s_fault[h].ra = ra; ++s_fault[h].n; s_fault[h].ticks += ticks;
+            return;
+        }
+    }
+}
+
+static void fault_dump(void) {
+    static const char* const names[3] = { "code", "swapin", "fresh" };
+    for (int k = 0; k < 3; ++k) {
+        debugf("[faults] total %s: %lu faults, %lu ms\n", names[k], (unsigned long)s_fault_kind_n[k],
+               (unsigned long)TICKS_TO_MS(s_fault_kind_ticks[k]));
+        s_fault_kind_n[k] = 0;
+        s_fault_kind_ticks[k] = 0;
+    }
+    for (int j = 0; j < 40; ++j) {
+        uint32_t best = 0, bi = 0;
+        for (uint32_t i = 0; i < FAULT_SLOTS; ++i)
+            if (s_fault[i].ticks > best) { best = s_fault[i].ticks; bi = i; }
+        if (!best) break;
+        debugf("[faults]   %s pc %08lx ra %08lx n %lu ms %lu\n", names[s_fault[bi].key & 3],
+               (unsigned long)(s_fault[bi].key & ~15u), (unsigned long)s_fault[bi].ra,
+               (unsigned long)s_fault[bi].n, (unsigned long)TICKS_TO_MS(best));
+        s_fault[bi].ticks = 0;
+    }
+    memset(s_fault, 0, sizeof s_fault);
+}
+
 static void pager_exception_body(exception_t* ex);
 static void pager_exception(exception_t* ex) {
     const uint64_t t0 = get_ticks();
@@ -610,7 +653,12 @@ static void pager_exception_body(exception_t* ex) {
                 if (!is_heap((uint32_t)page) || s_pte[page] == NO_FRAME) goto unhandled;
                 s_flags[page] |= F_DIRTY;
             } else if (s_pte[page] == NO_FRAME) {
+                const int kind = !is_heap((uint32_t)page) ? FK_CODE
+                               : s_slot[page] || on_sd((uint32_t)page) ? FK_SWAPIN : FK_FRESH;
+                const uint64_t t0 = get_ticks();
                 load_page((uint32_t)page);
+                if (s_fault_on)
+                    fault_note(ex->regs->epc, (uint32_t)ex->regs->gpr[31], kind, (uint32_t)(get_ticks() - t0));
             } else {
                 s_frames[s_pte[page]].ref = 1;
                 ++s_stats.refills;
@@ -868,6 +916,7 @@ void n64_pager_profile_dump(const char* why)
         debugf("[cpuprof]   %08lx %lu\n", (unsigned long)s_prof_pc[bi], (unsigned long)best);
         s_prof_n[bi] = 0;
     }
+    fault_dump();
     memset(s_prof_pc, 0, sizeof s_prof_pc);
     memset(s_prof_n, 0, sizeof s_prof_n);
     s_prof_total = s_prof_lost = 0;
@@ -886,6 +935,7 @@ void n64_pager_start_watchdog(void)
     new_timer(TIMER_TICKS(15 * 1000000), TF_CONTINUOUS, watchdog_cb);
     s_prof_t0 = get_ticks();
     s_prof_on = 1;
+    s_fault_on = 1;
     new_timer(TIMER_TICKS(1000), TF_CONTINUOUS, prof_cb);
     s_ws_on = 1;
 }

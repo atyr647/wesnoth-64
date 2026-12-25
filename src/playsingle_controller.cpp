@@ -139,6 +139,10 @@ void playsingle_controller::init_gui()
 	get_hotkey_command_executor()->set_button_state();
 }
 
+#ifdef N64_BUILD
+extern "C" void n64_vheap_mark(const char* what, int stage);
+#endif
+
 void playsingle_controller::play_scenario_init(const config& level)
 {
 	gui_->labels().read(level);
@@ -162,6 +166,9 @@ void playsingle_controller::play_scenario_init(const config& level)
 		saved_game_.replay_start() = to_config();
 	}
 
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 103);
+#endif
 	fire_preload();
 	gamestate().gamedata_.set_phase(game_data::read_phase(level));
 
@@ -169,7 +176,13 @@ void playsingle_controller::play_scenario_init(const config& level)
 	gamestate_->player_number_ = skip_empty_sides(gamestate_->player_number_).side_num;
 
 	if(!get_teams().empty()) {
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 109);
+#endif
 		init_side_begin();
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 110);
+#endif
 		if(gamestate().in_phase(game_data::TURN_PLAYING)) {
 			init_side_end();
 		}

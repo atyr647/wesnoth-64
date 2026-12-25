@@ -193,6 +193,10 @@ play_controller::~play_controller()
 	clear_resources();
 }
 
+#ifdef N64_BUILD
+extern "C" void n64_vheap_mark(const char* what, int stage);
+#endif
+
 void play_controller::init(const config& level)
 {
 	/*
@@ -270,7 +274,13 @@ void play_controller::init(const config& level)
 		gui2::dialogs::loading_screen::progress(loading_stage::start_game);
 		// loadscreen_manager->reset();
 		gamestate().gamedata_.set_phase(game_data::PRELOAD);
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 101);
+#endif
 		gamestate().lua_kernel_->load_game(level);
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 102);
+#endif
 
 		plugins_context_.reset(new plugins_context("Game"));
 		plugins_context_->set_callback("save_game", [this](const config& cfg) { save_game_auto(cfg["filename"]); }, true);
@@ -1152,7 +1162,13 @@ void play_controller::start_game()
 
 		// So that the code knows it can send choices immidiateley
 		synced_context::block_undo();
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 104);
+#endif
 		fire_prestart();
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 105);
+#endif
 		if(is_regular_game_end()) {
 			return;
 		}
@@ -1161,10 +1177,19 @@ void play_controller::start_game()
 			actions::clear_shroud(t.side(), false, false);
 		}
 
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 106);
+#endif
 		init_gui();
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 107);
+#endif
 		LOG_NG << "first_time..." << (is_skipping_replay() ? "skipping" : "no skip");
 
 		fire_start();
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 108);
+#endif
 		if(is_regular_game_end()) {
 			return;
 		}
