@@ -24,6 +24,10 @@
  *   - luaW_ functions are helpers in Lua style.
  */
 
+#ifdef N64_BUILD
+#include <SDL2/SDL_timer.h>
+#include <cstdio>
+#endif
 #include "scripting/game_lua_kernel.hpp"
 
 #include "actions/attack.hpp"           // for battle_context_unit_stats, etc
@@ -6029,7 +6033,16 @@ bool game_lua_kernel::run_wml_action(const std::string& cmd, const vconfig& cfg,
 
 	queued_event_context dummy(&ev, queued_events_);
 	luaW_pushvconfig(L, cfg);
+#ifdef N64_BUILD
+	// Diagnostics: name the WML actions that hold the console up.
+	const std::uint32_t t0 = SDL_GetTicks();
 	luaW_pcall(L, 1, 0, true);
+	if(const std::uint32_t ms = SDL_GetTicks() - t0; ms >= 2000) {
+		std::fprintf(stderr, "[wml] [%s] took %u ms\n", cmd.c_str(), static_cast<unsigned>(ms));
+	}
+#else
+	luaW_pcall(L, 1, 0, true);
+#endif
 	return true;
 }
 
