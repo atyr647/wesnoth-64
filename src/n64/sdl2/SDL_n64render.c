@@ -552,6 +552,7 @@ static void attach_target(N64_RenderData *d, N64_Texture *t)
 {
     if (d->attached) return;
     if (t) {
+        if (!t->gpu.buffer && !resident(d, t)) return;   /* released by a loan */
         rdpq_attach(&t->gpu, NULL);
     } else {
         if (!d->display) {
@@ -603,6 +604,7 @@ static void fill_rects(N64_RenderData *d, const SDL_FRect *r, int n, SDL_Color c
         if (pass == 1) {
             if (!alpha_pass(d, b)) break;
             detach(d);
+            if (!d->target->gpu.buffer && !resident(d, d->target)) return;
             rdpq_attach(&d->target->alpha, NULL);
             set_scissor(d);
             rdpq_set_mode_standard();
@@ -653,7 +655,8 @@ static void clear(N64_RenderData *d, SDL_Color c)
     rdpq_fill_rectangle(0, 0, d->target ? d->target->sw : N64R_OUT_W, d->target ? d->target->sh : N64R_PHYS_H);
     if (d->target && d->target->track_alpha) {
         detach(d);
-        rdpq_attach(&d->target->alpha, NULL);
+        if (!d->target->gpu.buffer && !resident(d, d->target)) return;
+            rdpq_attach(&d->target->alpha, NULL);
         rdpq_set_mode_fill(RGBA32(c.a, c.a, c.a, 255));
         rdpq_fill_rectangle(0, 0, d->target->sw, d->target->sh);
         rdpq_detach();
@@ -715,6 +718,7 @@ static void copy(N64_RenderData *d, SDL_Texture *texture, const N64_CopyCmd *c, 
         if (pass == 1) {
             if (!alpha_pass(d, b)) break;
             detach(d);
+            if (!d->target->gpu.buffer && !resident(d, d->target)) return;
             rdpq_attach(&d->target->alpha, NULL);
             set_scissor(d);
             rdpq_set_mode_standard();
@@ -909,12 +913,18 @@ void n64_render_try_lend(void)
         const size_t lend = (1536u << 10) + (128u << 10);
         N64_Texture *t = d->lru_tail;
         if (lend > d->budget) return;
+        N64_Texture *target = d->target;
+        d->target = NULL;                 /* the draw target may go too */
         while (d->used + lend > d->budget && t) {
             N64_Texture *prev = t->prev;
-            if (t != d->target) evict(d, t);
+            evict(d, t);
             t = prev;
         }
-        if (d->used + lend > d->budget) return;
+        d->target = target;
+        if (d->used + lend > d->budget) {
+            debugf("[n64render] nothing to lend: %lu KiB of textures stay\n", (unsigned long)(d->used >> 10));
+            return;
+        }
     }
     s_lent = n64_pager_lend_frames();
     {
