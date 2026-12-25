@@ -79,12 +79,18 @@ typedef struct { int32_t page; uint8_t ref; } frame_t;
 static frame_t*  s_frames;
 static uint8_t*  s_pool;                     // kseg0 address of frame 0
 // Extra frames lent by the renderer while its texture memory is idle (loading
-// screens): frames [s_base_frames, s_base_frames + EXTRA_FRAMES) live in s_extra.
-#define EXTRA_FRAMES 96u                     // 1.5 MiB
-static uint8_t*  s_extra;
+// screens). The physical heap is fragmented by then, so they are borrowed in
+// small chunks: frame s_base_frames + i lives in chunk i / CHUNK_FRAMES.
+#define CHUNK_FRAMES 8u                      // 128 KiB
+#define MAX_CHUNKS   12u
+#define EXTRA_FRAMES (CHUNK_FRAMES * MAX_CHUNKS)   // 1.5 MiB
+static uint8_t*  s_chunk[MAX_CHUNKS];
+static uint32_t  s_nchunks;
 static uint32_t  s_base_frames;
 static inline uint8_t* frame_addr(uint32_t fi) {
-    return fi < s_base_frames ? s_pool + fi * PG_SIZE : s_extra + (fi - s_base_frames) * PG_SIZE;
+    if (fi < s_base_frames) return s_pool + fi * PG_SIZE;
+    const uint32_t i = fi - s_base_frames;
+    return s_chunk[i / CHUNK_FRAMES] + (i % CHUNK_FRAMES) * PG_SIZE;
 }
 static uint32_t  s_nframes, s_ncode, s_nheap, s_rom, s_hand;
 static n64_pager_stats_t s_stats;
@@ -732,32 +738,38 @@ static void pager_init(void) {
 
 uint32_t n64_pager_heap_size(void) { pager_init(); return s_nheap * PG_SIZE; }
 
-// Lend the pager EXTRA_FRAMES more frames from the physical heap (returns the
-// bytes taken, 0 if already lent or unavailable), and take them back
-// (evicting what they hold). The renderer lends its idle texture memory
+// Lend the pager up to EXTRA_FRAMES more frames from the physical heap
+// (returns the bytes taken, 0 if already lent or unavailable), and take them
+// back (evicting what they hold). The renderer lends its idle texture memory
 // while the game is loading.
 uint32_t n64_pager_lend_frames(void) {
-    if (!s_ready || s_extra || !s_base_frames) return 0;
-    uint8_t* p = memalign(PG_SIZE, EXTRA_FRAMES * PG_SIZE);
-    if (!p) return 0;
+    if (!s_ready || s_nchunks || !s_base_frames) return 0;
+    uint32_t n = 0;
+    while (n < MAX_CHUNKS) {
+        uint8_t* p = memalign(PG_SIZE, CHUNK_FRAMES * PG_SIZE);
+        if (!p) break;
+        data_cache_hit_writeback_invalidate(p, CHUNK_FRAMES * PG_SIZE);
+        s_chunk[n++] = (uint8_t*)CachedAddr(p);
+    }
+    if (!n) return 0;
     uint32_t sr = C0_STATUS();
     C0_WRITE_STATUS(sr & ~1u);
-    s_extra = (uint8_t*)CachedAddr(p);
-    s_nframes = s_base_frames + EXTRA_FRAMES;
+    s_nchunks = n;
+    s_nframes = s_base_frames + n * CHUNK_FRAMES;
     C0_WRITE_STATUS(sr);
-    return EXTRA_FRAMES * PG_SIZE;
+    return n * CHUNK_FRAMES * PG_SIZE;
 }
 void n64_pager_reclaim_frames(void) {
-    if (!s_extra) return;
+    if (!s_nchunks) return;
     uint32_t sr = C0_STATUS();
     C0_WRITE_STATUS(sr & ~1u);
-    for (uint32_t fi = s_base_frames; fi < s_base_frames + EXTRA_FRAMES; ++fi) evict(fi);
+    for (uint32_t fi = s_base_frames; fi < s_nframes; ++fi) evict(fi);
     s_nframes = s_base_frames;
     if (s_hand >= s_nframes) s_hand = 0;
-    uint8_t* p = s_extra;
-    s_extra = NULL;
+    const uint32_t n = s_nchunks;
+    s_nchunks = 0;
     C0_WRITE_STATUS(sr);
-    free(p);
+    for (uint32_t i = 0; i < n; ++i) { free(s_chunk[i]); s_chunk[i] = NULL; }
 }
 
 // The heap pages wholly inside [va, va + len) hold no live data any more:
