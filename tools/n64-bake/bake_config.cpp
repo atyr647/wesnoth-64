@@ -62,7 +62,15 @@
 
 namespace
 {
-std::string out(24, '\0'); // header filled in at the end
+/*
+ * Attribute and tag names get one block at the front of the image: thawing a
+ * node compares them all the time, and each page of the image they are spread
+ * over is a page fault on the console.
+ */
+constexpr std::uint32_t names_size = 48 * 1024;
+std::string out(24 + names_size, '\0'); // header filled in at the end
+std::uint32_t names_end = 24;
+std::unordered_map<std::string, std::uint32_t> names;
 std::unordered_map<std::string, std::uint32_t> strings, nodes;
 std::uint64_t total_nodes = 0, total_attrs = 0;
 
@@ -83,6 +91,28 @@ std::uint32_t add_string(const std::string& s)
 	out += s;
 	out.append((4 - out.size() % 4) % 4, '\0');
 	strings.emplace(s, off);
+	return off;
+}
+
+/** An attribute or tag name: stored in the block at the front. */
+std::uint32_t add_name(const std::string& s)
+{
+	const auto it = names.find(s);
+	if(it != names.end()) {
+		return it->second;
+	}
+	std::string entry;
+	put32(entry, s.size());
+	entry += s;
+	entry.append((4 - entry.size() % 4) % 4, '\0');
+	if(names_end + entry.size() > 24 + names_size) {
+		std::fprintf(stderr, "bake_config: the name block is full (names_size)\n");
+		std::exit(1);
+	}
+	const std::uint32_t off = names_end;
+	out.replace(off, entry.size(), entry);
+	names_end += entry.size();
+	names.emplace(s, off);
 	return off;
 }
 
@@ -111,13 +141,13 @@ std::uint32_t add_node(const config& cfg)
 	std::uint32_t na = 0, nc = 0;
 	std::string body;
 	for(const auto& [key, value] : cfg.attribute_range()) {
-		put32(body, add_string(key));
+		put32(body, add_name(key));
 		put32(body, value.apply_visitor(value_encoder{value.str()}));
 		++na;
 	}
 	for(const auto [tag, child] : cfg.all_children_view()) {
 		const std::uint32_t c = add_node(child);
-		put32(body, add_string(tag));
+		put32(body, add_name(tag));
 		put32(body, c);
 		++nc;
 	}
@@ -412,6 +442,7 @@ int main(int argc, char** argv)
 	std::printf("%zu roots: %llu nodes (%zu unique), %llu attributes, %zu unique strings; image %zu KiB\n",
 		roots.size(), static_cast<unsigned long long>(total_nodes), nodes.size(),
 		static_cast<unsigned long long>(total_attrs), strings.size(), out.size() >> 10);
+	std::printf("%zu names in %u KiB\n", names.size(), (names_end - 24) >> 10);
 	std::printf("terrain: %llu rules (%zu distinct blobs), %zu distinct terrain matches\n",
 		static_cast<unsigned long long>(total_rules), blobs.size(), match_offsets.size());
 	return 0;
