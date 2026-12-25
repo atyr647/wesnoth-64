@@ -69,7 +69,7 @@ int n64_pager_resident(uint32_t va);
 
 // Lend the pager 1.5 MiB more frames from the physical heap (returns bytes
 // taken, 0 if not possible) / take them back.
-uint32_t n64_pager_lend_frames(void);
+uint32_t n64_pager_lend_frames(uint32_t max_bytes);
 void n64_pager_reclaim_frames(void);
 
 #ifdef __cplusplus

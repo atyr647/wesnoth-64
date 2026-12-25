@@ -742,10 +742,10 @@ uint32_t n64_pager_heap_size(void) { pager_init(); return s_nheap * PG_SIZE; }
 // (returns the bytes taken, 0 if already lent or unavailable), and take them
 // back (evicting what they hold). The renderer lends its idle texture memory
 // while the game is loading.
-uint32_t n64_pager_lend_frames(void) {
+uint32_t n64_pager_lend_frames(uint32_t max_bytes) {
     if (!s_ready || s_nchunks || !s_base_frames) return 0;
     uint32_t n = 0;
-    while (n < MAX_CHUNKS) {
+    while (n < MAX_CHUNKS && (n + 1) * CHUNK_FRAMES * PG_SIZE <= max_bytes) {
         uint8_t* p = memalign(PG_SIZE, CHUNK_FRAMES * PG_SIZE);
         if (!p) break;
         data_cache_hit_writeback_invalidate(p, CHUNK_FRAMES * PG_SIZE);

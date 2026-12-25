@@ -83,7 +83,7 @@ typedef struct
 /* diagnostics: work done since the last log line */
 /* Idle texture memory is lent to the demand pager (src/n64/pager) and taken
    back when textures need it. */
-extern uint32_t n64_pager_lend_frames(void) __attribute__((weak));
+extern uint32_t n64_pager_lend_frames(uint32_t max_bytes) __attribute__((weak));
 extern void n64_pager_reclaim_frames(void) __attribute__((weak));
 static size_t s_lent;
 static void *s_render_data;
@@ -552,7 +552,6 @@ static void attach_target(N64_RenderData *d, N64_Texture *t)
 {
     if (d->attached) return;
     if (t) {
-        if (!t->gpu.buffer && !resident(d, t)) return;   /* released by a loan */
         rdpq_attach(&t->gpu, NULL);
     } else {
         if (!d->display) {
@@ -604,7 +603,6 @@ static void fill_rects(N64_RenderData *d, const SDL_FRect *r, int n, SDL_Color c
         if (pass == 1) {
             if (!alpha_pass(d, b)) break;
             detach(d);
-            if (!d->target->gpu.buffer && !resident(d, d->target)) return;
             rdpq_attach(&d->target->alpha, NULL);
             set_scissor(d);
             rdpq_set_mode_standard();
@@ -655,8 +653,7 @@ static void clear(N64_RenderData *d, SDL_Color c)
     rdpq_fill_rectangle(0, 0, d->target ? d->target->sw : N64R_OUT_W, d->target ? d->target->sh : N64R_PHYS_H);
     if (d->target && d->target->track_alpha) {
         detach(d);
-        if (!d->target->gpu.buffer && !resident(d, d->target)) return;
-            rdpq_attach(&d->target->alpha, NULL);
+        rdpq_attach(&d->target->alpha, NULL);
         rdpq_set_mode_fill(RGBA32(c.a, c.a, c.a, 255));
         rdpq_fill_rectangle(0, 0, d->target->sw, d->target->sh);
         rdpq_detach();
@@ -718,7 +715,6 @@ static void copy(N64_RenderData *d, SDL_Texture *texture, const N64_CopyCmd *c, 
         if (pass == 1) {
             if (!alpha_pass(d, b)) break;
             detach(d);
-            if (!d->target->gpu.buffer && !resident(d, d->target)) return;
             rdpq_attach(&d->target->alpha, NULL);
             set_scissor(d);
             rdpq_set_mode_standard();
@@ -910,23 +906,17 @@ void n64_render_try_lend(void)
        minutes without one) they are dead weight. They come back from their
        CPU copies the next time they are drawn. */
     {
-        const size_t lend = (1536u << 10) + (128u << 10);
+        const size_t keep = 128u << 10;
         N64_Texture *t = d->lru_tail;
-        if (lend > d->budget) return;
-        N64_Texture *target = d->target;
-        d->target = NULL;                 /* the draw target may go too */
-        while (d->used + lend > d->budget && t) {
+        while (t) {
             N64_Texture *prev = t->prev;
-            evict(d, t);
+            if (t != d->target) evict(d, t);
             t = prev;
         }
-        d->target = target;
-        if (d->used + lend > d->budget) {
-            debugf("[n64render] nothing to lend: %lu KiB of textures stay\n", (unsigned long)(d->used >> 10));
-            return;
-        }
+        if (d->used + keep >= d->budget) return;
+        /* The draw target stays: lend what the budget has left around it. */
+        s_lent = n64_pager_lend_frames((uint32_t)(d->budget - d->used - keep));
     }
-    s_lent = n64_pager_lend_frames();
     {
         static int logged;
         if (logged < 200) {
