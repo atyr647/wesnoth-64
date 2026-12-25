@@ -408,6 +408,9 @@ void play_controller::fire_prestart()
 		pump().fire("unit_placed", map_location(u.get_location()));
 	}
 
+#ifdef N64_BUILD
+	n64_vheap_mark("game step", 111);
+#endif
 	pump().fire("prestart");
 
 	// prestart event may modify start turn with WML, reflect any changes.

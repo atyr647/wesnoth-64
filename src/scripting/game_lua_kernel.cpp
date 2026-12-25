@@ -6145,7 +6145,16 @@ bool game_lua_kernel::run_wml_event(int ref, const vconfig& args, const game_eve
 	if(lua_isnil(L, -1)) return false;
 	luaW_pushvconfig(L, args);
 	queued_event_context dummy(&ev, queued_events_);
+#ifdef N64_BUILD
+	const std::uint32_t t0 = SDL_GetTicks();
+	const bool ran = luaW_pcall(L, 1, out ? 1 : 0, true);
+	if(const std::uint32_t ms = SDL_GetTicks() - t0; ms >= 2000) {
+		std::fprintf(stderr, "[wml] event %s took %u ms\n", ev.name.c_str(), static_cast<unsigned>(ms));
+	}
+	if(ran) {
+#else
 	if(luaW_pcall(L, 1, out ? 1 : 0, true)) {
+#endif
 		if(out) {
 			*out = luaW_toboolean(L, -1);
 			lua_pop(L, 1);
