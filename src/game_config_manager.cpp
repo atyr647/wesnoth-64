@@ -349,9 +349,20 @@ void game_config_manager::load_game_config(bool reload_everything, const game_cl
 			active_addons_ = active_addons;
 			set_enabled_addon(active_addons_);
 		} else {
+#ifdef N64_BUILD
+			// Choosing a campaign asks for the title screen's config again. It
+			// is already loaded, unit types and all: rebuilding them from the
+			// same data only costs the console half a minute.
+			if(!reload_everything && all_addons_loaded_) {
+				return;
+			}
+#endif
 			LOG_CONFIG << "Enabling all add-ons!";
 			set_enabled_addon_all();
 		}
+#ifdef N64_BUILD
+		all_addons_loaded_ = false;
+#endif
 
 		// Extract the Lua scripts at toplevel.
 		game_lua_kernel::extract_preload_scripts(game_config());
@@ -366,6 +377,9 @@ void game_config_manager::load_game_config(bool reload_everything, const game_cl
 
 		game_config::add_color_info(game_config());
 
+#ifdef N64_BUILD
+		all_addons_loaded_ = !classification;
+#endif
 	} catch(const game::error& e) {
 		ERR_CONFIG << "Error loading game configuration files\n" << e.message;
 

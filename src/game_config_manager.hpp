@@ -90,6 +90,10 @@ private:
 	game_config_view game_config_view_;
 
 	std::map<std::string, config> addon_cfgs_;
+#ifdef N64_BUILD
+	/** The loaded config has every add-on enabled and finished loading. */
+	bool all_addons_loaded_ = false;
+#endif
 	std::set<std::string> active_addons_;
 
 	preproc_map old_defines_map_;
