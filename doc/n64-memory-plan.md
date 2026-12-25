@@ -98,6 +98,15 @@ movement, AI, WML events, Lua) stays the engine's own source.
 | + swap checksum off | ~320 s | 1109 s | 261 s |
 | + per-page small free lists | ~290 s | 886 s | 198 s |
 | + LZ4 acceleration 8 (was 2) | ~274 s | 852 s | 179 s |
+| + pager borrows idle texture memory (64-96 more frames) | ~290 s | 699 s | |
+
+The loan had never worked (the loading screen's textures filled the budget,
+and one 1.5 MiB block was never free). Releasing the draw target as well
+crashed the RSP, so the loan fits around it: 272 frames during `prestart`.
+
+Heir 2 The Throne's `prestart` event is most of the wait after game start
+(403 s of 699 with the loan, 518 s without): `spawn_npcs` creates 20 units,
+then `store_npcs` stores each one away again.
 
 4 KiB pages crash at boot: the VR4300 data cache (8 KiB, virtually indexed)
 aliases below 8 KiB pages; it would need page colouring.
