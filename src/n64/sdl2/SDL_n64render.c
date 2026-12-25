@@ -901,8 +901,30 @@ void n64_render_try_lend(void)
 {
     N64_RenderData *d = (N64_RenderData *)s_render_data;
     if (!d || s_lent || !n64_pager_lend_frames) return;
-    if (d->used + (1536u << 10) + (128u << 10) > d->budget) return;
+    /* Make the room first: the loading screen's own textures fill most of the
+       budget, and between its redraws (the scenario's start events run for
+       minutes without one) they are dead weight. They come back from their
+       CPU copies the next time they are drawn. */
+    {
+        const size_t lend = (1536u << 10) + (128u << 10);
+        N64_Texture *t = d->lru_tail;
+        if (lend > d->budget) return;
+        while (d->used + lend > d->budget && t) {
+            N64_Texture *prev = t->prev;
+            if (t != d->target) evict(d, t);
+            t = prev;
+        }
+        if (d->used + lend > d->budget) return;
+    }
     s_lent = n64_pager_lend_frames();
+    {
+        static int logged;
+        if (logged < 8) {
+            ++logged;
+            debugf("[n64render] lent %lu KiB to the pager (%lu KiB of textures left)\n",
+                   (unsigned long)(s_lent >> 10), (unsigned long)(d->used >> 10));
+        }
+    }
 }
 
 static int N64R_RenderPresent(SDL_Renderer *renderer)
