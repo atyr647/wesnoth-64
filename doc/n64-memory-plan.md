@@ -99,6 +99,7 @@ movement, AI, WML events, Lua) stays the engine's own source.
 | + per-page small free lists | ~290 s | 886 s | 198 s |
 | + LZ4 acceleration 8 (was 2) | ~274 s | 852 s | 179 s |
 | + pager borrows idle texture memory (64-96 more frames) | ~290 s | 699 s | |
+| + units share their type's animation list | ~286 s | 586 s | |
 
 The loan had never worked (the loading screen's textures filled the budget,
 and one 1.5 MiB block was never free). Releasing the draw target as well
