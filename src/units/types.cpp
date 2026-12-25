@@ -495,8 +495,15 @@ std::vector<t_string> combine_special_notes(const std::vector<t_string>& direct,
 
 const std::vector<unit_animation>& unit_type::animations() const
 {
-	if(animations_.empty()) {
-		unit_animation::fill_initial_animations(animations_, get_cfg());
+	return *shared_animations();
+}
+
+std::shared_ptr<std::vector<unit_animation>> unit_type::shared_animations() const
+{
+	if(!animations_ || animations_->empty()) {
+		auto built = std::make_shared<std::vector<unit_animation>>();
+		unit_animation::fill_initial_animations(*built, get_cfg());
+		animations_ = std::move(built);
 	}
 
 	return animations_;

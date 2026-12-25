@@ -50,7 +50,7 @@ const unit_animation* unit_animation_component::choose_animation(const map_locat
 	// Select one of the matching animations at random
 	std::vector<const unit_animation*> options;
 	int max_val = unit_animation::MATCH_FAIL;
-	for(const unit_animation& anim : animations_) {
+	for(const unit_animation& anim : *animations_) {
 		int matching = anim.matches(loc,second_loc,u_.shared_from_this(),event,value,hit,attack,second_attack,swing_num);
 		if(matching > unit_animation::MATCH_FAIL && matching == max_val) {
 			options.push_back(&anim);
@@ -190,7 +190,7 @@ bool unit_animation_component::invalidate (const display & disp)
 void unit_animation_component::reset_after_advance(const unit_type * newtype)
 {
 	if (newtype) {
-		animations_ = newtype->animations();
+		animations_ = newtype->shared_animations();
 	}
 
 	refreshing_ = false;
@@ -209,22 +209,31 @@ void unit_animation_component::reset_affect_adjacent(const unit_map& units)
 	}
 }
 
+std::vector<unit_animation>& unit_animation_component::own_animations()
+{
+	if(animations_.use_count() > 1) {
+		animations_ = std::make_shared<std::vector<unit_animation>>(*animations_);
+	}
+	return *animations_;
+}
+
 void unit_animation_component::apply_new_animation_effect(const config & effect) {
 	if(effect["id"].empty()) {
-		unit_animation::add_anims(animations_, effect);
+		unit_animation::add_anims(own_animations(), effect);
 	} else {
 		static std::map< std::string, std::vector<unit_animation>> animation_cache;
 		std::vector<unit_animation> &built = animation_cache[effect["id"]];
 		if(built.empty()) {
 			unit_animation::add_anims(built, effect);
 		}
-		animations_.insert(animations_.end(),built.begin(),built.end());
+		auto& anims = own_animations();
+		anims.insert(anims.end(),built.begin(),built.end());
 	}
 }
 
 std::vector<std::string> unit_animation_component::get_flags() {
 	std::set<std::string> result;
-	for(const auto& anim : animations_) {
+	for(const auto& anim : *animations_) {
 		const std::vector<std::string>& flags = anim.get_flags();
 		std::copy_if(flags.begin(), flags.end(), std::inserter(result, result.begin()), [](const std::string& flag) {
 			return !(flag.empty() || (flag.front() == '_' && flag.back() == '_'));

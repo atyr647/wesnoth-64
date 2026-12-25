@@ -771,7 +771,7 @@ void unit::init(const config& cfg, bool use_traits, const vconfig* vcfg)
 
 #if 0
 	// Debug unit animations for units as they appear in game
-	for(const auto& anim : anim_comp_->animations_) {
+	for(const auto& anim : *anim_comp_->animations_) {
 		std::cout << anim.debug() << std::endl;
 	}
 #endif

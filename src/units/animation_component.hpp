@@ -41,7 +41,7 @@ public:
 	unit_animation_component(unit& my_unit)
 		: u_(my_unit)
 		, anim_(nullptr)
-		, animations_()
+		, animations_(std::make_shared<std::vector<unit_animation>>())
 		, state_(STATE_STANDING)
 		, next_idling_()
 		, frame_begin_time_(0)
@@ -132,8 +132,15 @@ private:
 
 	/** The current animation. */
 	std::unique_ptr<unit_animation> anim_;
-	/** List of registered animations for this unit. */
-	std::vector<unit_animation> animations_;
+	/**
+	 * List of registered animations for this unit. Shared with the unit type and
+	 * with copies of the unit (a deep copy of every frame per unit is large);
+	 * call own_animations() before changing it.
+	 */
+	std::shared_ptr<std::vector<unit_animation>> animations_;
+
+	/** The list, first copied if anyone else sees it. */
+	std::vector<unit_animation>& own_animations();
 
 	/** animation state */
 	STATE state_;

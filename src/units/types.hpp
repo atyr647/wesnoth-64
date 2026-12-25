@@ -184,6 +184,8 @@ public:
 	std::string halo() const { return get_cfg()["halo"]; }
 	std::string ellipse() const { return get_cfg()["ellipse"]; }
 	bool generate_name() const { return get_cfg()["generate_name"].to_bool(true); }
+	/** The same list as animations(), for units to share. */
+	std::shared_ptr<std::vector<unit_animation>> shared_animations() const;
 	const std::vector<unit_animation>& animations() const;
 
 	const std::string& flag_rgb() const;
@@ -379,7 +381,8 @@ private:
 	std::vector<unit_race::GENDER> genders_;
 
 	// animations are loaded only after the first animations() call
-	mutable std::vector<unit_animation> animations_;
+	/** Built on first use; shared with every unit of this type (never modified in place). */
+	mutable std::shared_ptr<std::vector<unit_animation>> animations_;
 
 	BUILD_STATUS build_status_;
 };
