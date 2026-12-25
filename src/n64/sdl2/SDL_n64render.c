@@ -919,7 +919,7 @@ void n64_render_try_lend(void)
     s_lent = n64_pager_lend_frames();
     {
         static int logged;
-        if (logged < 8) {
+        if (logged < 200) {
             ++logged;
             debugf("[n64render] lent %lu KiB to the pager (%lu KiB of textures left)\n",
                    (unsigned long)(s_lent >> 10), (unsigned long)(d->used >> 10));

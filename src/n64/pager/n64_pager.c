@@ -861,6 +861,7 @@ static void watchdog_cb(int ovfl)
     (void)ovfl;
     uint32_t epc;
     asm volatile("mfc0 %0,$14" : "=r"(epc));
+    debugf("[watchdog] frames %lu\n", (unsigned long)s_nframes);
     debugf("[watchdog] heap %u KiB  pc %08lx  faults +%lu  refills +%lu  evictions +%lu  writebacks +%lu  swapins +%lu  discards +%lu  sd w+%lu r+%lu\n",
            n64_vheap_live_kib(), (unsigned long)epc,
            (unsigned long)(s_stats.faults - s_wd_last.faults),
