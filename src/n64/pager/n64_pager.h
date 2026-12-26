@@ -72,6 +72,10 @@ int n64_pager_resident(uint32_t va);
 uint32_t n64_pager_lend_frames(uint32_t max_bytes);
 void n64_pager_reclaim_frames(void);
 
+/* The watchdog's report, when one is waiting (called from the allocator). */
+extern volatile int n64_pager_report_due;
+void n64_pager_report(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -866,14 +866,20 @@ int main(void) {
 static n64_pager_stats_t s_wd_last;
 extern unsigned n64_vheap_live_kib(void);
 extern void n64_vheap_profile_dump(const char* why) __attribute__((weak));
-static void watchdog_cb(int ovfl)
+// The report is printed from ordinary code, not from the timer interrupt: a
+// print that holds the CPU past 200 ms inside libdragon's RSP wait loop makes
+// that loop declare a crash although the RSP had finished (it reads the clock
+// after its last look). Only when nothing picked the previous report up -- a
+// real hang -- is it printed from the interrupt.
+volatile int n64_pager_report_due;
+static uint32_t s_wd_epc;
+
+void n64_pager_report(void)
 {
-    (void)ovfl;
-    uint32_t epc;
-    asm volatile("mfc0 %0,$14" : "=r"(epc));
+    n64_pager_report_due = 0;
     debugf("[watchdog] frames %lu\n", (unsigned long)s_nframes);
     debugf("[watchdog] heap %u KiB  pc %08lx  faults +%lu  refills +%lu  evictions +%lu  writebacks +%lu  swapins +%lu  discards +%lu  sd w+%lu r+%lu\n",
-           n64_vheap_live_kib(), (unsigned long)epc,
+           n64_vheap_live_kib(), (unsigned long)s_wd_epc,
            (unsigned long)(s_stats.faults - s_wd_last.faults),
            (unsigned long)(s_stats.refills - s_wd_last.refills),
            (unsigned long)(s_stats.evictions - s_wd_last.evictions),
@@ -892,6 +898,14 @@ static void watchdog_cb(int ovfl)
                (unsigned long)(s_cz_in >> 10), (unsigned long)(s_cz_out >> 10),
                (unsigned long)(s_cz_out * 100 / s_cz_in),
                (unsigned long)(TICKS_TO_US(s_cz_ticks) / (s_cz_in / PG_SIZE - s_cz_zero + 1)));
+}
+
+static void watchdog_cb(int ovfl)
+{
+    (void)ovfl;
+    asm volatile("mfc0 %0,$14" : "=r"(s_wd_epc));
+    if (n64_pager_report_due) n64_pager_report();
+    else n64_pager_report_due = 1;
 }
 
 // ---------------------------------------------------------------------------

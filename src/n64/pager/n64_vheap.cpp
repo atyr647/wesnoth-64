@@ -296,6 +296,7 @@ static void* raw_vrealloc(void* p, size_t n);
 
 EXTERN_C void* n64_vmalloc(size_t n) {
     init();
+    if (__builtin_expect(n64_pager_report_due, 0)) n64_pager_report();
     if (!s_size) return std::malloc(n);
     if (n == 0) n = 1;
     void* p = (n <= kSmallMax) ? small_alloc(static_cast<uint32_t>((n + 7) / 8 - 1))
@@ -414,6 +415,7 @@ void prof_free(void* p) {
 static uint32_t charge_to(uint32_t ra) { return ra; }
 extern "C" void* n64_vmalloc(size_t n) {
     init();
+    if (n64_pager_report_due) n64_pager_report();
     if (!s_size) return std::malloc(n);
     return prof_alloc(n, charge_to((uint32_t)(uintptr_t)__builtin_return_address(0)));
 }
