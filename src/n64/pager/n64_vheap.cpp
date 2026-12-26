@@ -337,7 +337,7 @@ EXTERN_C void* n64_vrealloc(void* p, size_t n) {
 // ---------------------------------------------------------------------------
 extern "C" char __paged_start[], __paged_end[];
 namespace {
-constexpr uint32_t kSites = 4096;
+constexpr uint32_t kSites = 8192;
 struct site { uint32_t ra, up; int32_t bytes; int32_t count; uint32_t dup, lo, hi; };
 site s_sites[kSites];
 struct hdr { uint16_t site; uint16_t back; uint32_t size; };
@@ -356,20 +356,32 @@ uint32_t caller_above(uint32_t ra) {
     }
     return 0;
 }
+// Slot 0 is the overflow ("other"). The upper caller is read off the stack and
+// can be stale, which makes many pairs: once the table is filling up, new ones
+// are keyed by the direct caller alone.
+uint32_t s_nsites;
 uint16_t site_of(uint32_t ra, uint32_t up) {
-    uint32_t h = ((ra >> 2) * 2654435761u ^ (up >> 2) * 40503u) >> 16;
-    for (uint32_t i = 0; i < kSites; ++i) {
-        site& e = s_sites[(h + i) & (kSites - 1)];
-        if (e.ra == ra && e.up == up) return (uint16_t)((h + i) & (kSites - 1));
-        if (e.ra == 0) { e.ra = ra; e.up = up; return (uint16_t)((h + i) & (kSites - 1)); }
+    for (;;) {
+        uint32_t h = ((ra >> 2) * 2654435761u ^ (up >> 2) * 40503u) >> 16;
+        for (uint32_t i = 0; i < 64; ++i) {
+            const uint32_t k = (h + i) & (kSites - 1);
+            if (!k) continue;
+            site& e = s_sites[k];
+            if (e.ra == ra && e.up == up) return (uint16_t)k;
+            if (e.ra == 0) {
+                if (up && s_nsites > kSites / 2) break;
+                e.ra = ra; e.up = up; ++s_nsites; return (uint16_t)k;
+            }
+        }
+        if (!up) return 0;
+        up = 0;
     }
-    return 0;
 }
 void* prof_alloc(size_t n, uint32_t ra) {
     uint8_t* raw = static_cast<uint8_t*>(raw_vmalloc(n + 8));
     if (!raw) return nullptr;
     hdr* h = reinterpret_cast<hdr*>(raw);
-    h->site = site_of(ra, caller_above(ra));
+    h->site = site_of(ra, ra == 0x4C5541u ? 0 : caller_above(ra));
     h->back = 0;
     h->size = (uint32_t)n;
     {
@@ -444,14 +456,16 @@ static void* vmalloc_aligned_prof(size_t n, size_t align, uint32_t ra) {
 extern "C" void n64_vheap_profile_dump(const char* why) {
     static uint16_t order[kSites];
     uint32_t n = 0;
-    for (uint32_t i = 0; i < kSites; ++i) {
-        if (!s_sites[i].ra || s_sites[i].bytes < 16 * 1024) continue;
+    std::fprintf(stderr, "[heapprof] overflow %ld KiB, %lu sites in use; Lua %ld KiB\n", (long)(s_sites[0].bytes >> 10),
+                 (unsigned long)s_nsites, (long)(s_sites[site_of(0x4C5541u, 0)].bytes >> 10));
+    for (uint32_t i = 1; i < kSites; ++i) {
+        if (!s_sites[i].ra || s_sites[i].bytes < 8 * 1024) continue;
         uint32_t k = n++;
         while (k > 0 && s_sites[order[k - 1]].bytes < s_sites[i].bytes) { order[k] = order[k - 1]; --k; }
         order[k] = (uint16_t)i;
     }
     std::fprintf(stderr, "[heapprof] %s: call sites by live bytes (ra, above, KiB, blocks, duplicate KiB)\n", why);
-    for (uint32_t i = 0; i < n && i < 200; ++i) {
+    for (uint32_t i = 0; i < n && i < 500; ++i) {
         const site& e = s_sites[order[i]];
         std::fprintf(stderr, "[heapprof]   %08lx %08lx %7ld %7ld %6lu %lu..%lu\n", (unsigned long)e.ra, (unsigned long)e.up,
                      (long)(e.bytes >> 10), (long)e.count, (unsigned long)(e.dup >> 10),
