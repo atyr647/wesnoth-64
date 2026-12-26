@@ -95,3 +95,8 @@ allocator. A normal boot never ran the watchdog.
 
 That is one route only: a later run with the fix still died with the same
 assertion. `__rsp_crash` is now wrapped to print its message first.
+
+Two further runs with the message logging (to 1700 s and 1946 s) did not crash,
+so the second route is still unidentified.
+
+**2. SD directory listings** (n64_vfs.cpp): 22996 -> 22536 KiB, 460 KiB.
