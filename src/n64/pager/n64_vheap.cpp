@@ -335,17 +335,33 @@ EXTERN_C void* n64_vrealloc(void* p, size_t n) {
 // with the allocating call site's bucket; live bytes are kept per call site
 // and the largest are logged at each [vheap] mark.
 // ---------------------------------------------------------------------------
+extern "C" char __paged_start[], __paged_end[];
 namespace {
-constexpr uint32_t kSites = 2048;
-struct site { uint32_t ra; int32_t bytes; int32_t count; };
+constexpr uint32_t kSites = 4096;
+struct site { uint32_t ra, up; int32_t bytes; int32_t count; uint32_t dup; };
 site s_sites[kSites];
 struct hdr { uint16_t site; uint16_t back; uint32_t size; };
-uint16_t site_of(uint32_t ra) {
-    uint32_t h = (ra >> 2) * 2654435761u >> 21;
+// The caller of the caller: the first other return address in the paged code
+// found on the stack (a word that follows a call instruction).
+uint32_t caller_above(uint32_t ra) {
+    uint32_t sp;
+    asm volatile("move %0,$sp" : "=r"(sp));
+    const uint32_t lo = (uint32_t)(uintptr_t)__paged_start, hi = (uint32_t)(uintptr_t)__paged_end;
+    const uint32_t* w = reinterpret_cast<const uint32_t*>((uintptr_t)(int32_t)(sp & ~3u));
+    for (int i = 0; i < 160 && (uint32_t)(uintptr_t)(w + i) < 0x80800000u; ++i) {
+        const uint32_t v = w[i];
+        if (v < lo + 8 || v >= hi || (v & 3) || v == ra) continue;
+        const uint32_t insn = *reinterpret_cast<const uint32_t*>((uintptr_t)(int32_t)(v - 8));
+        if ((insn >> 26) == 3 || (insn & 0xFC1FFFFFu) == 0x0000F809u) return v;
+    }
+    return 0;
+}
+uint16_t site_of(uint32_t ra, uint32_t up) {
+    uint32_t h = ((ra >> 2) * 2654435761u ^ (up >> 2) * 40503u) >> 16;
     for (uint32_t i = 0; i < kSites; ++i) {
         site& e = s_sites[(h + i) & (kSites - 1)];
-        if (e.ra == ra) return (uint16_t)((h + i) & (kSites - 1));
-        if (e.ra == 0) { e.ra = ra; return (uint16_t)((h + i) & (kSites - 1)); }
+        if (e.ra == ra && e.up == up) return (uint16_t)((h + i) & (kSites - 1));
+        if (e.ra == 0) { e.ra = ra; e.up = up; return (uint16_t)((h + i) & (kSites - 1)); }
     }
     return 0;
 }
@@ -353,12 +369,12 @@ void* prof_alloc(size_t n, uint32_t ra) {
     uint8_t* raw = static_cast<uint8_t*>(raw_vmalloc(n + 8));
     if (!raw) return nullptr;
     hdr* h = reinterpret_cast<hdr*>(raw);
-    h->site = site_of(ra);
+    h->site = site_of(ra, caller_above(ra));
     h->back = 0;
     h->size = (uint32_t)n;
     s_sites[h->site].bytes += (int32_t)n;
     s_sites[h->site].count += 1;
-    if (n >= 128 * 1024) std::fprintf(stderr, "[heapprof] + %u bytes at %p by %08lx\n", (unsigned)n, raw + 8, (unsigned long)ra);
+    if (n >= 256 * 1024) std::fprintf(stderr, "[heapprof] + %u bytes at %p by %08lx\n", (unsigned)n, raw + 8, (unsigned long)ra);
     return raw + 8;
 }
 uint8_t* raw_of(void* p) {
@@ -368,7 +384,7 @@ uint8_t* raw_of(void* p) {
 void prof_free(void* p) {
     hdr* h = reinterpret_cast<hdr*>(static_cast<uint8_t*>(p) - 8);
     site& e = s_sites[h->site];
-    if (h->size >= 128 * 1024) std::fprintf(stderr, "[heapprof] - %u bytes at %p\n", (unsigned)h->size, p);
+    if (h->size >= 256 * 1024) std::fprintf(stderr, "[heapprof] - %u bytes at %p\n", (unsigned)h->size, p);
     e.bytes -= (int32_t)h->size;
     e.count -= 1;
     raw_vfree(raw_of(p));
@@ -394,7 +410,7 @@ extern "C" void* n64_vrealloc(void* p, size_t n) {
     if (n == 0) { n64_vfree(p); return nullptr; }
     if (!in_heap(p)) return std::realloc(p, n);
     hdr* h = reinterpret_cast<hdr*>(static_cast<uint8_t*>(p) - 8);
-    void* q = prof_alloc(n, s_sites[h->site].ra);
+    void* q = prof_alloc(n, s_sites[h->site].ra);   // (its own upper caller)
     if (!q) return nullptr;
     std::memcpy(q, p, h->size < n ? h->size : n);
     prof_free(p);
@@ -414,20 +430,62 @@ static void* vmalloc_aligned_prof(size_t n, size_t align, uint32_t ra) {
     return reinterpret_cast<void*>(a);
 }
 extern "C" void n64_vheap_profile_dump(const char* why) {
-    static site top[40];
+    static uint16_t order[kSites];
     uint32_t n = 0;
     for (uint32_t i = 0; i < kSites; ++i) {
-        const site& e = s_sites[i];
-        if (!e.ra || e.bytes < 32 * 1024) continue;
-        uint32_t k = n < 40 ? n++ : 39;
-        if (k == 39 && n == 40 && top[39].bytes >= e.bytes) continue;
-        top[k] = e;
-        while (k > 0 && top[k - 1].bytes < top[k].bytes) { site t = top[k - 1]; top[k - 1] = top[k]; top[k] = t; --k; }
+        if (!s_sites[i].ra || s_sites[i].bytes < 16 * 1024) continue;
+        uint32_t k = n++;
+        while (k > 0 && s_sites[order[k - 1]].bytes < s_sites[i].bytes) { order[k] = order[k - 1]; --k; }
+        order[k] = (uint16_t)i;
     }
-    std::fprintf(stderr, "[heapprof] %s: top call sites by live bytes\n", why);
-    for (uint32_t i = 0; i < n; ++i)
-        std::fprintf(stderr, "[heapprof]   %08lx %7ld KiB %7ld blocks\n", (unsigned long)top[i].ra,
-                     (long)(top[i].bytes >> 10), (long)top[i].count);
+    std::fprintf(stderr, "[heapprof] %s: call sites by live bytes (ra, above, KiB, blocks, duplicate KiB)\n", why);
+    for (uint32_t i = 0; i < n && i < 200; ++i) {
+        const site& e = s_sites[order[i]];
+        std::fprintf(stderr, "[heapprof]   %08lx %08lx %7ld %7ld %6lu\n", (unsigned long)e.ra, (unsigned long)e.up,
+                     (long)(e.bytes >> 10), (long)e.count, (unsigned long)(e.dup >> 10));
+    }
+}
+// Small objects whose contents (same size, same call site or not) occur more
+// than once, and the live objects of each size class.
+static void heap_duplicates() {
+    constexpr uint32_t kSlots = 1u << 20;
+    uint32_t* seen = static_cast<uint32_t*>(raw_vmalloc(kSlots * 4));
+    if (!seen) return;
+    std::memset(seen, 0, kSlots * 4);
+    static uint32_t live[kClasses], dups[kClasses];
+    static uint8_t isfree[PG_SIZE / 8];
+    uint32_t total = 0, dup = 0, zero = 0, words = 0;
+    for (uint32_t page = 0; page < s_top; ++page) {
+        const uint8_t kind = s_page_kind[page];
+        if (kind == kLarge || kind == kUnused || !s_used[page]) continue;
+        const uint32_t size = kind * 8u;
+        std::memset(isfree, 0, sizeof isfree);
+        for (uint32_t f = s_free_head[page]; f; f = *reinterpret_cast<uint16_t*>(page_addr(page) + (f - 1) * 8u))
+            isfree[f - 1] = 1;
+        for (uint32_t k = 0; k < s_bump[page]; ++k) {
+            const uint32_t off = k * size;
+            if (isfree[off / 8]) continue;
+            const hdr* h = reinterpret_cast<const hdr*>(page_addr(page) + off);
+            if (h->back || h->size + 8 > size) continue;
+            const uint8_t* p = page_addr(page) + off + 8;
+            uint32_t x = 2166136261u ^ h->size;
+            for (uint32_t b = 0; b < h->size; ++b) x = (x ^ p[b]) * 16777619u;
+            for (uint32_t b = 0; b + 4 <= h->size; b += 4) { ++words; zero += *reinterpret_cast<const uint32_t*>(p + b) == 0; }
+            if (!x) x = 1;
+            ++live[kind - 1]; total += size;
+            for (uint32_t i = x & (kSlots - 1), t = 0; t < 64; ++t, i = (i + 1) & (kSlots - 1)) {
+                if (seen[i] == x) { ++dups[kind - 1]; dup += size; s_sites[h->site].dup += h->size; break; }
+                if (!seen[i]) { seen[i] = x; break; }
+            }
+        }
+    }
+    raw_vfree(seen);
+    std::fprintf(stderr, "[heapdup] small objects %lu KiB, of which repeats of an earlier one %lu KiB; zero words %lu%%\n",
+                 (unsigned long)(total >> 10), (unsigned long)(dup >> 10), (unsigned long)(words ? zero * 100ull / words : 0));
+    for (uint32_t c = 0; c < kClasses; ++c)
+        if (live[c] > 500)
+            std::fprintf(stderr, "[heapdup]   slot %lu bytes: %lu live, %lu repeats\n", (unsigned long)((c + 1) * 8),
+                         (unsigned long)live[c], (unsigned long)dups[c]);
 }
 #endif
 
@@ -541,7 +599,8 @@ extern "C" void n64_vheap_mark(const char* what, int stage) {
     std::fprintf(stderr, "[vheap] mark %s %d: %u KiB live, %u MiB reserved, at %u s\n", what, stage,
                  (unsigned)(s_live >> 10), (unsigned)(s_top * kPage >> 20), (unsigned)(get_ticks_ms() / 1000));
 #ifdef N64_HEAP_PROFILE
-    if (stage != last) n64_vheap_profile_dump(what);
+    if (stage != last && stage == 105) heap_duplicates();
+    if (stage != last && (stage == 105 || stage == 14)) n64_vheap_profile_dump(what);
 #endif
     if (stage != last && n64_render_try_lend) n64_render_try_lend();
     if (stage != last && stage != 23) {                // 23: loading_stage::none (progress ticks)
