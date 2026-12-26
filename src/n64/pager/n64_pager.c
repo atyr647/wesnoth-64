@@ -680,6 +680,11 @@ static void pager_exception_body(exception_t* ex) {
         if (code != EXCEPTION_CODE_TLB_MODIFICATION && fix_zero_extended_base(ex)) return;
     }
 unhandled:
+    // Logged first: the crash screen needs memory for its frame buffers and
+    // fails there itself when there is none, which would lose the fault.
+    debugf("[crash] exception %lu at pc %08lx ra %08lx address %08lx\n",
+           (unsigned long)code, (unsigned long)ex->regs->epc, (unsigned long)ex->regs->gpr[31],
+           (unsigned long)C0_BADVADDR());
     if (s_prev_handler) s_prev_handler(ex);
 }
 
