@@ -75,3 +75,21 @@ Items 1 to 4 come to about 4 to 5 MiB with low risk; adding 5 and 6 perhaps
 Live bytes are not the same as swapped bytes. Time is saved only for data the
 loading code touches, so no load-time figure follows from these numbers. Each
 change should be timed on its own.
+
+## Done
+
+**1. Animation frames** (units/frame_private.hpp, `optional_progressive`,
+`optional_string`): 25044 -> 22996 KiB live at the first map frame, 2.0 MiB
+(less than the estimate). First map frame 506 s against 513 s for the build
+before it: no real difference from one run each.
+
+Of three long runs with the change, one passed, one hit the graphics timeout
+below, and one died about 800 s after the map with an error the crash screen
+swallowed (its own display_init failed). That one is unexplained; the pager now
+logs an exception before the crash screen runs.
+
+## Open: intermittent crashes
+
+`RSP CRASH ... rspq_syncpoint_wait` seen several times, including in builds
+from before this change (during loading, and in texture eviction,
+SDL_n64render.c `evict`). Not diagnosed.
