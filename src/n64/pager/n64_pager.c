@@ -599,10 +599,13 @@ static uint64_t s_pager_ticks;   // time spent in pager_exception (faults, swap)
 enum { FK_CODE, FK_SWAPIN, FK_FRESH };
 #define FAULT_SLOTS 2048u
 static struct { uint32_t key, ra, n, ticks; } s_fault[FAULT_SLOTS];
-static uint32_t s_fault_kind_n[3];
-static uint64_t s_fault_kind_ticks[3];
+static uint32_t s_fault_kind_n[4];
+static uint64_t s_fault_kind_ticks[4];
 static int s_fault_on;
 
+// The baked WML image lives in the paged read-only data: counted on its own.
+extern const char n64_frozen_image_start[] __attribute__((weak));
+extern const char n64_frozen_image_end[] __attribute__((weak));
 static void fault_note(uint32_t pc, uint32_t ra, int kind, uint32_t ticks) {
     ++s_fault_kind_n[kind];
     s_fault_kind_ticks[kind] += ticks;
@@ -617,8 +620,8 @@ static void fault_note(uint32_t pc, uint32_t ra, int kind, uint32_t ticks) {
 }
 
 static void fault_dump(void) {
-    static const char* const names[3] = { "code", "swapin", "fresh" };
-    for (int k = 0; k < 3; ++k) {
+    static const char* const names[4] = { "code", "swapin", "fresh", "image" };
+    for (int k = 0; k < 4; ++k) {
         debugf("[faults] total %s: %lu faults, %lu ms\n", names[k], (unsigned long)s_fault_kind_n[k],
                (unsigned long)TICKS_TO_MS(s_fault_kind_ticks[k]));
         s_fault_kind_n[k] = 0;
@@ -662,9 +665,11 @@ static void pager_exception_body(exception_t* ex) {
                 const int kind = !is_heap((uint32_t)page) ? FK_CODE
                                : s_slot[page] || on_sd((uint32_t)page) ? FK_SWAPIN : FK_FRESH;
                 const uint64_t t0 = get_ticks();
+                const uint32_t va = C0_BADVADDR();
                 load_page((uint32_t)page);
                 if (s_fault_on)
-                    fault_note(ex->regs->epc, (uint32_t)ex->regs->gpr[31], kind, (uint32_t)(get_ticks() - t0));
+                    fault_note(ex->regs->epc, (uint32_t)ex->regs->gpr[31],
+                               va >= (uint32_t)n64_frozen_image_start && va < (uint32_t)n64_frozen_image_end ? 3 : kind, (uint32_t)(get_ticks() - t0));
             } else {
                 s_frames[s_pte[page]].ref = 1;
                 ++s_stats.refills;
