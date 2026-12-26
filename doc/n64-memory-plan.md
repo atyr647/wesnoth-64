@@ -102,6 +102,7 @@ movement, AI, WML events, Lua) stays the engine's own source.
 | + units share their type's animation list | ~286 s | 586 s | |
 | + title config not rebuilt when choosing the campaign | ~270 s | 565 s | |
 | + baked names grouped at the front of the image | ~267 s | 555 s | |
+| + code used in loading grouped, link order kept (cmake/n64_hot.ld) | ~254 s | 512 s | |
 
 The loan had never worked (the loading screen's textures filled the budget,
 and one 1.5 MiB block was never free). Releasing the draw target as well
@@ -116,3 +117,8 @@ aliases below 8 KiB pages; it would need page colouring.
 
 Open: one `--n64-check-frozen` run stopped with an RSP crash (rspq_syncpoint_wait
 timeout) on the loading screen. A repeat of the same ROM passed all checks.
+
+Code order: `tools/n64-hot-text.py` regenerates cmake/n64_hot.ld from a run that
+prints every profile bucket (pause the sampling timer while printing). Sorting
+those functions by heat instead of link order made loading much slower (790 s).
+The list goes stale as code changes; regenerate it now and then.
