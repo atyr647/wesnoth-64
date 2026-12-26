@@ -83,7 +83,7 @@ change should be timed on its own.
 (less than the estimate). First map frame 506 s against 513 s for the build
 before it: no real difference from one run each.
 
-## Solved: the intermittent crashes
+## Open: intermittent crashes
 
 Cause: the test runs' `--n64-watchdog` report printed from a timer interrupt.
 A stall over 200 ms between libdragon's last look at the RSP syncpoint and its
@@ -92,3 +92,6 @@ finished. Late in the game the crash screen then cannot allocate its
 framebuffers, so it shows `__safe_buffer[i] != NULL` instead. A forced 300 ms
 stall in that window reproduces it. The report is now printed from the
 allocator. A normal boot never ran the watchdog.
+
+That is one route only: a later run with the fix still died with the same
+assertion. `__rsp_crash` is now wrapped to print its message first.

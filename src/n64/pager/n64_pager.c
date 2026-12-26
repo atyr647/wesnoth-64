@@ -20,6 +20,7 @@
  *     raises a TLB-modification exception and is reported as a crash.
  */
 
+#include <stdarg.h>
 #include "n64_pager.h"
 
 #include <libdragon.h>
@@ -961,6 +962,27 @@ void n64_pager_profile_dump(const char* why)
     s_prof_cz0 = s_cz_ticks;
     s_prof_t0 = now;
     C0_WRITE_STATUS(sr);
+}
+
+// libdragon's RSP crash screen allocates its own framebuffers before it prints
+// anything; late in a game that fails, and all one sees is display_init's
+// assertion. Say what happened first (--wrap=__rsp_crash).
+void __real___rsp_crash(const char* file, int line, const char* func, const char* msg, ...);
+void __wrap___rsp_crash(const char* file, int line, const char* func, const char* msg, ...)
+{
+    char text[128] = "";
+    if (msg) {
+        va_list ap;
+        va_start(ap, msg);
+        vsnprintf(text, sizeof text, msg, ap);
+        va_end(ap);
+    }
+    volatile uint32_t* sp = (volatile uint32_t*)0xA4040000;
+    volatile uint32_t* dp = (volatile uint32_t*)0xA4100000;
+    debugf("[crash] RSP: %s (%s:%d %s) SP status %08lx pc %03lx  DP status %08lx current %06lx end %06lx\n",
+           text, file, line, func, (unsigned long)sp[4], (unsigned long)*(volatile uint32_t*)0xA4080000,
+           (unsigned long)dp[3], (unsigned long)dp[2], (unsigned long)dp[1]);
+    __real___rsp_crash(file, line, func, "%s", text);
 }
 
 void n64_pager_start_watchdog(void)
