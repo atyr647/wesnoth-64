@@ -219,7 +219,6 @@ std::string::const_iterator t_string_base::walker::plural_end() const
 
 t_string_base::t_string_base()
 	: value_()
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(false)
 	, last_untranslatable_(false)
@@ -232,7 +231,7 @@ t_string_base::~t_string_base()
 
 t_string_base::t_string_base(const t_string_base& string)
 	: value_(string.value_)
-	, translated_value_(string.translated_value_)
+	, translated_value_(string.translated_value_ ? std::make_unique<std::string>(*string.translated_value_) : nullptr)
 	, translation_timestamp_(string.translation_timestamp_)
 	, translatable_(string.translatable_)
 	, last_untranslatable_(string.last_untranslatable_)
@@ -241,7 +240,6 @@ t_string_base::t_string_base(const t_string_base& string)
 
 t_string_base::t_string_base(const std::string& string)
 	: value_(string)
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(false)
 	, last_untranslatable_(false)
@@ -250,7 +248,6 @@ t_string_base::t_string_base(const std::string& string)
 
 t_string_base::t_string_base(std::string&& string)
 	: value_(std::move(string))
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(false)
 	, last_untranslatable_(false)
@@ -259,7 +256,6 @@ t_string_base::t_string_base(std::string&& string)
 
 t_string_base::t_string_base(const std::string& string, const std::string& textdomain)
 	: value_(1, ID_TRANSLATABLE_PART)
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(true)
 	, last_untranslatable_(false)
@@ -288,7 +284,6 @@ t_string_base::t_string_base(const std::string& string, const std::string& textd
 
 t_string_base::t_string_base(const std::string& sing, const std::string& pl, int count, const std::string& textdomain)
 	: value_(1, ID_TRANSLATABLE_PART)
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(true)
 	, last_untranslatable_(false)
@@ -330,7 +325,6 @@ t_string_base::t_string_base(const std::string& sing, const std::string& pl, int
 
 t_string_base::t_string_base(const char* string)
 	: value_(string)
-	, translated_value_()
 	, translation_timestamp_(0)
 	, translatable_(false)
 	, last_untranslatable_(false)
@@ -398,7 +392,13 @@ std::string t_string_base::to_serialized() const
 t_string_base& t_string_base::operator=(const t_string_base& string)
 {
 	value_ = string.value_;
-	translated_value_ = string.translated_value_;
+	if(!string.translated_value_) {
+		if(translated_value_) translated_value_->clear();
+	} else if(translated_value_) {
+		*translated_value_ = *string.translated_value_;
+	} else {
+		translated_value_ = std::make_unique<std::string>(*string.translated_value_);
+	}
 	translation_timestamp_ = string.translation_timestamp_;
 	translatable_ = string.translatable_;
 	last_untranslatable_ = string.last_untranslatable_;
@@ -409,7 +409,7 @@ t_string_base& t_string_base::operator=(const t_string_base& string)
 t_string_base& t_string_base::operator=(const std::string& string)
 {
 	value_ = string;
-	translated_value_ = "";
+	if(translated_value_) translated_value_->clear();
 	translation_timestamp_ = 0;
 	translatable_ = false;
 	last_untranslatable_ = false;
@@ -420,7 +420,7 @@ t_string_base& t_string_base::operator=(const std::string& string)
 t_string_base& t_string_base::operator=(const char* string)
 {
 	value_ = string;
-	translated_value_ = "";
+	if(translated_value_) translated_value_->clear();
 	translation_timestamp_ = 0;
 	translatable_ = false;
 	last_untranslatable_ = false;
@@ -466,7 +466,7 @@ t_string_base& t_string_base::operator+=(const t_string_base& string)
 			translatable_ = true;
 			last_untranslatable_ = true;
 		} else {
-			translated_value_ = "";
+			if(translated_value_) translated_value_->clear();
 		}
 
 		if(string.translatable_) {
@@ -510,7 +510,7 @@ t_string_base& t_string_base::operator+=(const std::string& string)
 		}
 
 		value_ += string;
-		translated_value_ = "";
+		if(translated_value_) translated_value_->clear();
 	} else {
 		value_ += string;
 	}
@@ -536,7 +536,7 @@ t_string_base& t_string_base::operator+=(const char* string)
 		}
 
 		value_ += string;
-		translated_value_ = "";
+		if(translated_value_) translated_value_->clear();
 	} else {
 		value_ += string;
 	}
@@ -570,11 +570,12 @@ const std::string& t_string_base::str() const
 		return value_;
 	}
 
-	if(translatable_ && !translated_value_.empty() && translation_timestamp_ == language_counter) {
-		return translated_value_;
+	if(translated_value_ && !translated_value_->empty() && translation_timestamp_ == language_counter) {
+		return *translated_value_;
 	}
 
-	translated_value_.clear();
+	if(!translated_value_) translated_value_ = std::make_unique<std::string>();
+	translated_value_->clear();
 
 	for(walker w(*this); !w.eos(); w.next()) {
 		std::string part(w.begin(), w.end());
@@ -582,23 +583,30 @@ const std::string& t_string_base::str() const
 		if(w.translatable()) {
 			if(w.countable()) {
 				std::string plural(w.plural_begin(), w.plural_end());
-				translated_value_ +=
+				*translated_value_ +=
 					translation::dsngettext(w.textdomain().c_str(), part.c_str(), plural.c_str(), w.count());
 			} else {
-				translated_value_ +=
+				*translated_value_ +=
 					translation::dsgettext(w.textdomain().c_str(), part.c_str());
 			}
 		} else {
-			translated_value_ += part;
+			*translated_value_ += part;
 		}
 	}
 
 	translation_timestamp_ = language_counter;
-	return translated_value_;
+	return *translated_value_;
+}
+
+// Every empty string can be the same one: val_ is only ever replaced.
+static const std::shared_ptr<const t_string_base>& empty_t_string()
+{
+	static const std::shared_ptr<const t_string_base> empty = std::make_shared<t_string_base>();
+	return empty;
 }
 
 t_string::t_string()
-	: val_(new base())
+	: val_(empty_t_string())
 {
 }
 
@@ -612,32 +620,32 @@ t_string::t_string(const t_string& o)
 }
 
 t_string::t_string(const base& o)
-	: val_(new base(o))
+	: val_(std::make_shared<base>(o))
 {
 }
 
 t_string::t_string(const char* o)
-	: val_(new base(o))
+	: val_(std::make_shared<base>(o))
 {
 }
 
 t_string::t_string(const std::string& o)
-	: val_(new base(o))
+	: val_(std::make_shared<base>(o))
 {
 }
 
 t_string::t_string(std::string&& o)
-	: val_(new base(std::move(o)))
+	: val_(std::make_shared<base>(std::move(o)))
 {
 }
 
 t_string::t_string(const std::string& o, const std::string& textdomain)
-	: val_(new base(o, textdomain))
+	: val_(std::make_shared<base>(o, textdomain))
 {
 }
 
 t_string::t_string(const std::string& s, const std::string& pl, int c, const std::string& textdomain)
-	: val_(new base(s, pl, c, textdomain))
+	: val_(std::make_shared<base>(s, pl, c, textdomain))
 {
 }
 

@@ -121,7 +121,8 @@ public:
 
 private:
 	std::string value_;
-	mutable std::string translated_value_;
+	/** Allocated by the first translation: most strings never have one. */
+	mutable std::unique_ptr<std::string> translated_value_;
 	mutable unsigned translation_timestamp_;
 	bool translatable_, last_untranslatable_;
 	static inline std::vector<std::string> id_to_textdomain;
@@ -175,9 +176,9 @@ private:
 	template<typename T>
 	void increase_impl(const T& other)
 	{
-		base * nw = new base(get());
+		auto nw = std::make_shared<base>(get());
 		*nw += other;
-		val_.reset(nw);
+		val_ = std::move(nw);
 	}
 
 public:
