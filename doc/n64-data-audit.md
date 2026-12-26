@@ -1,0 +1,77 @@
+# What fills the console's heap, and how to shrink it
+
+Measured with `-DN64_HEAP_PROFILE=ON` on ares at the first map frame of Heir to
+the Throne, scenario 1. The profiling build reports 27.1 MiB live (a normal
+build 25.0 MiB); about 3.3 MiB of RAM frames back it (up to 1.5 MiB more on loan).
+
+## Where it goes (measured)
+
+| Holder | KiB | blocks |
+|---|---|---|
+| Image pixels (decoded surfaces and the renderer's texture copies) | 7997 | 2747 |
+| Config trees (WML in memory) | 5550 | 91311 |
+| Unit animations | 5053 | 14666 |
+| Other strings and containers | 1731 | 42942 |
+| Lua | 1335 | 28742 |
+| Terrain builder and map | 1181 | 15405 |
+| Image bookkeeping (existence checks, locators) | 842 | 22346 |
+| SD card file index (ours) | 832 | 9057 |
+| Translatable strings | 831 | 22706 |
+| Unit types, units, movetypes | 641 | 2952 |
+| Colour mappings | 581 | 8576 |
+| GUI widgets and themes | 576 | 4764 |
+| Fonts and text | 278 | 47 |
+
+Grouping is by the allocating function and one caller above it, so lines near
+a boundary (strings, containers) are approximate.
+
+Object sizes on the console (bytes): animation frame 688, animation particle
+792, unit_animation 992, unit 1148, unit_type 824, attack_type 192, config
+object 64, config attribute node 72, std::string 24, attribute value 32.
+
+Sampled small objects repeating an earlier one byte for byte: about 9 %.
+Zero words in them: 36 %.
+
+## Ways to shrink it (savings are estimates, not measured)
+
+In the order I would do them.
+
+1. **Animation frames** (5.1 MiB; save about 3 to 3.5). A frame carries some 18
+   animatable properties of 40 bytes each whether used or not
+   (units/frame.hpp), and every particle carries one more full set as its
+   override. Allocate a property only when the WML sets it, and the override
+   only when used. Same behaviour; change stays in units/frame and
+   units/animation. Also speeds up copies (every animation started is a copy).
+   First step: count how many properties are really empty.
+2. **SD file index** (0.8 MiB; save about 0.6). One name pool and 8 bytes per
+   entry instead of a std::string and a 40 byte record. Our code only. Goes
+   away entirely once the data is in ROM.
+3. **Terrain builder** (1.2 MiB; save perhaps 0.4). Per-tile vectors to packed
+   arrays.
+4. **Translatable strings** (0.8 MiB; save about 0.2). One allocation instead
+   of two (make_shared); no translated copy where it equals the original.
+5. **Config attributes** (5.5 MiB in all; save about 1.5 to 2). Key as a
+   pointer to one shared copy of the name (4 bytes, not a 24 byte string), and
+   a sorted vector instead of a std::map per node. Order and behaviour can stay
+   the same, but config is used everywhere: the largest and riskiest change.
+   Also worth finding first: who keeps copies of whole trees.
+6. **Images** (8.0 MiB). The surface caches are already limited, to 1 MiB for
+   each of three kinds; textures and lit surfaces are not limited.
+   a. One shared limit instead of three: up to 2 MiB, but more PNG decoding,
+      which may cost more time than it saves. Measure.
+   b. Drop a texture's heap copy and rebuild it on demand: up to about 2.5.
+   c. Bake images in the renderer's own format into ROM and read them from
+      there: removes most of both, and belongs with the 64 MiB art work.
+7. **Colour mappings** (0.6 MiB). Not yet understood; look before changing.
+
+Not worth it: sharing identical strings (9 % repeats), Lua (1.3 MiB, includes
+garbage), unit types and units (0.6 MiB).
+
+Items 1 to 4 come to about 4 to 5 MiB with low risk; adding 5 and 6 perhaps
+9 to 10 of 27.
+
+## What this does not tell
+
+Live bytes are not the same as swapped bytes. Time is saved only for data the
+loading code touches, so no load-time figure follows from these numbers. Each
+change should be timed on its own.

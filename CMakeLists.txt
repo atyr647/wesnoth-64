@@ -855,6 +855,10 @@ if(N64_BUILD)
     # swappable heap too.
     set_source_files_properties(src/modules/lua/lauxlib.c PROPERTIES
         COMPILE_DEFINITIONS "realloc=n64_vrealloc;free=n64_vfree")
+    if(N64_HEAP_PROFILE)    # charge Lua's blocks to one entry of their own
+        set_source_files_properties(src/modules/lua/lauxlib.c PROPERTIES
+            COMPILE_DEFINITIONS "realloc=n64_lrealloc;free=n64_vfree")
+    endif()
     # Wesnoth's own main() is entered from src/n64/n64_main.cpp after platform
     # initialisation; rename it so it does not collide with the entry point.
     set_source_files_properties(src/wesnoth.cpp PROPERTIES COMPILE_DEFINITIONS "main=wesnoth_main")
