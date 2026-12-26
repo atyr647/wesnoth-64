@@ -91,14 +91,22 @@ static std::string sd_path(const std::string& p) {
     return kSdSave + p.substr(std::strlen(kSave));
 }
 
-struct sd_entry { std::string name; bool dir; std::uint64_t size; };
+// Listings stay cached for the whole run and the data tree has thousands of
+// files, so an entry is 8 bytes and a directory's names share one block.
+struct sd_entry {
+    std::uint32_t name;          // offset into sd_dir::names
+    std::uint32_t size : 31;
+    std::uint32_t dir : 1;
+};
 struct sd_dir {
     bool exists = false;
     std::vector<sd_entry> items;                  // sorted by name
-    const sd_entry* find(const std::string& name) const {
-        auto it = std::lower_bound(items.begin(), items.end(), name,
-            [](const sd_entry& e, const std::string& n) { return e.name < n; });
-        return (it != items.end() && it->name == name) ? &*it : nullptr;
+    std::string names;                            // NUL-terminated, back to back
+    const char* name(const sd_entry& e) const { return names.c_str() + e.name; }
+    const sd_entry* find(const std::string& n) const {
+        auto it = std::lower_bound(items.begin(), items.end(), n,
+            [this](const sd_entry& e, const std::string& v) { return std::strcmp(name(e), v.c_str()) < 0; });
+        return (it != items.end() && n == name(*it)) ? &*it : nullptr;
     }
 };
 static std::unordered_map<std::string, sd_dir> s_dir_cache;
@@ -112,11 +120,16 @@ static const sd_dir& sd_list(const std::string& sddir) {
         d.exists = true;
         FILINFO fno;
         while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0]) {
-            d.items.push_back({ fno.fname, (fno.fattrib & AM_DIR) != 0, (std::uint64_t)fno.fsize });
+            const bool is_dir = (fno.fattrib & AM_DIR) != 0;
+            d.items.push_back({ (std::uint32_t)d.names.size(),
+                                (std::uint32_t)std::min<std::uint64_t>(fno.fsize, 0x7fffffffu), is_dir });
+            d.names.append(fno.fname).push_back('\0');
         }
         f_closedir(&dir);
         std::sort(d.items.begin(), d.items.end(),
-                  [](const sd_entry& a, const sd_entry& b) { return a.name < b.name; });
+                  [&d](const sd_entry& a, const sd_entry& b) { return std::strcmp(d.name(a), d.name(b)) < 0; });
+        d.items.shrink_to_fit();
+        d.names.shrink_to_fit();
     }
     return s_dir_cache.emplace(sddir, std::move(d)).first->second;
 }
@@ -267,7 +280,7 @@ bool list(const std::string& in, std::vector<std::pair<std::string, bool>>& out)
     if (s_sd && (under(p, kRom) || under(p, kSave))) {
         const sd_dir& d = sd_list(sd_path(p));
         if (!d.exists) return false;
-        for (const auto& e : d.items) out.push_back({ e.name, e.dir });
+        for (const auto& e : d.items) out.push_back({ d.name(e), e.dir != 0 });
         return true;
     }
 #endif
