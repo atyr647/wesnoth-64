@@ -338,7 +338,7 @@ EXTERN_C void* n64_vrealloc(void* p, size_t n) {
 extern "C" char __paged_start[], __paged_end[];
 namespace {
 constexpr uint32_t kSites = 4096;
-struct site { uint32_t ra, up; int32_t bytes; int32_t count; uint32_t dup; };
+struct site { uint32_t ra, up; int32_t bytes; int32_t count; uint32_t dup, lo, hi; };
 site s_sites[kSites];
 struct hdr { uint16_t site; uint16_t back; uint32_t size; };
 // The caller of the caller: the first other return address in the paged code
@@ -372,6 +372,11 @@ void* prof_alloc(size_t n, uint32_t ra) {
     h->site = site_of(ra, caller_above(ra));
     h->back = 0;
     h->size = (uint32_t)n;
+    {
+        site& e = s_sites[h->site];
+        if (!e.lo || n < e.lo) e.lo = (uint32_t)n;
+        if (n > e.hi) e.hi = (uint32_t)n;
+    }
     s_sites[h->site].bytes += (int32_t)n;
     s_sites[h->site].count += 1;
     if (n >= 256 * 1024) std::fprintf(stderr, "[heapprof] + %u bytes at %p by %08lx\n", (unsigned)n, raw + 8, (unsigned long)ra);
@@ -416,6 +421,13 @@ extern "C" void* n64_vrealloc(void* p, size_t n) {
     prof_free(p);
     return q;
 }
+extern "C" void* n64_lrealloc(void* p, size_t n) {   // Lua's allocator
+    if (!n) { n64_vfree(p); return nullptr; }
+    hdr* h = p && in_heap(p) ? reinterpret_cast<hdr*>(static_cast<uint8_t*>(p) - 8) : nullptr;
+    void* q = prof_alloc(n, 0x4C5541u);
+    if (q && h) { std::memcpy(q, p, h->size < n ? h->size : n); prof_free(p); }
+    return q;
+}
 static void* vmalloc_aligned_prof(size_t n, size_t align, uint32_t ra) {
     uint8_t* u = static_cast<uint8_t*>(prof_alloc(n + align, ra));
     if (!u) return nullptr;
@@ -441,14 +453,16 @@ extern "C" void n64_vheap_profile_dump(const char* why) {
     std::fprintf(stderr, "[heapprof] %s: call sites by live bytes (ra, above, KiB, blocks, duplicate KiB)\n", why);
     for (uint32_t i = 0; i < n && i < 200; ++i) {
         const site& e = s_sites[order[i]];
-        std::fprintf(stderr, "[heapprof]   %08lx %08lx %7ld %7ld %6lu\n", (unsigned long)e.ra, (unsigned long)e.up,
-                     (long)(e.bytes >> 10), (long)e.count, (unsigned long)(e.dup >> 10));
+        std::fprintf(stderr, "[heapprof]   %08lx %08lx %7ld %7ld %6lu %lu..%lu\n", (unsigned long)e.ra, (unsigned long)e.up,
+                     (long)(e.bytes >> 10), (long)e.count, (unsigned long)(e.dup >> 10),
+                     (unsigned long)e.lo, (unsigned long)e.hi);
     }
 }
 // Small objects whose contents (same size, same call site or not) occur more
 // than once, and the live objects of each size class.
 static void heap_duplicates() {
-    constexpr uint32_t kSlots = 1u << 20;
+    // one content hash in 16 is followed up: the table then stays in RAM
+    constexpr uint32_t kSlots = 1u << 16;
     uint32_t* seen = static_cast<uint32_t*>(raw_vmalloc(kSlots * 4));
     if (!seen) return;
     std::memset(seen, 0, kSlots * 4);
@@ -472,6 +486,7 @@ static void heap_duplicates() {
             for (uint32_t b = 0; b < h->size; ++b) x = (x ^ p[b]) * 16777619u;
             for (uint32_t b = 0; b + 4 <= h->size; b += 4) { ++words; zero += *reinterpret_cast<const uint32_t*>(p + b) == 0; }
             if (!x) x = 1;
+            if (x >> 28) continue;
             ++live[kind - 1]; total += size;
             for (uint32_t i = x & (kSlots - 1), t = 0; t < 64; ++t, i = (i + 1) & (kSlots - 1)) {
                 if (seen[i] == x) { ++dups[kind - 1]; dup += size; s_sites[h->site].dup += h->size; break; }
@@ -480,10 +495,10 @@ static void heap_duplicates() {
         }
     }
     raw_vfree(seen);
-    std::fprintf(stderr, "[heapdup] small objects %lu KiB, of which repeats of an earlier one %lu KiB; zero words %lu%%\n",
+    std::fprintf(stderr, "[heapdup] sampled small objects %lu KiB, of which repeats of an earlier one %lu KiB; zero words %lu%%\n",
                  (unsigned long)(total >> 10), (unsigned long)(dup >> 10), (unsigned long)(words ? zero * 100ull / words : 0));
     for (uint32_t c = 0; c < kClasses; ++c)
-        if (live[c] > 500)
+        if (live[c] > 40)
             std::fprintf(stderr, "[heapdup]   slot %lu bytes: %lu live, %lu repeats\n", (unsigned long)((c + 1) * 8),
                          (unsigned long)live[c], (unsigned long)dups[c]);
 }
