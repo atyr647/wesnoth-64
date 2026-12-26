@@ -100,3 +100,6 @@ Two further runs with the message logging (to 1700 s and 1946 s) did not crash,
 so the second route is still unidentified.
 
 **2. SD directory listings** (n64_vfs.cpp): 22996 -> 22536 KiB, 460 KiB.
+
+**4. Translatable strings** (tstring): 22536 -> 22097 KiB, 440 KiB. Ran to
+1474 s without a crash.
