@@ -19,6 +19,7 @@
 #include "serialization/string_utils.hpp"
 
 #include <chrono>
+#include <memory>
 #include <vector>
 
 namespace image { class locator; }
@@ -234,3 +235,60 @@ using progressive_double = progressive_pair<double>;
 
 using progressive_string = progressive_single<std::string>;
 using progressive_image = progressive_single<image::locator>;
+
+/**
+ * A frame property that only takes memory when it is set. A frame has some
+ * twenty of these and uses few; an unset one behaves as a P built from an
+ * empty string. P is never changed once built, so copies share it.
+ */
+template<typename P>
+class optional_progressive
+{
+public:
+	optional_progressive() = default;
+	optional_progressive(const std::string& input, const std::chrono::milliseconds& duration = std::chrono::milliseconds{0})
+		: p_(input.empty() ? nullptr : std::make_shared<const P>(input, duration))
+	{}
+
+	auto get_current_element(const std::chrono::milliseconds& current_time) const
+	{
+		using T = std::decay_t<decltype(std::declval<const P&>().get_current_element(current_time))>;
+		return p_ ? T(p_->get_current_element(current_time)) : T();
+	}
+
+	template<typename D>
+	auto get_current_element(const std::chrono::milliseconds& current_time, const D& default_val) const
+	{
+		using T = std::decay_t<decltype(std::declval<const P&>().get_current_element(current_time))>;
+		return p_ ? T(p_->get_current_element(current_time, T(default_val))) : T(default_val);
+	}
+
+	bool does_not_change() const { return !p_ || p_->does_not_change(); }
+	std::chrono::milliseconds duration() const { return p_ ? p_->duration() : std::chrono::milliseconds{0}; }
+	std::string get_original() const { return p_ ? p_->get_original() : std::string(); }
+
+private:
+	std::shared_ptr<const P> p_;
+};
+
+/** A string that takes one pointer while empty. */
+class optional_string
+{
+public:
+	optional_string() = default;
+	optional_string(const std::string& s)
+		: p_(s.empty() ? nullptr : std::make_shared<const std::string>(s))
+	{}
+
+	bool empty() const { return !p_; }
+	const std::string& str() const
+	{
+		static const std::string none;
+		return p_ ? *p_ : none;
+	}
+	operator const std::string&() const { return str(); }
+	optional_string& operator+=(const std::string& more) { return *this = optional_string(str() + more); }
+
+private:
+	std::shared_ptr<const std::string> p_;
+};

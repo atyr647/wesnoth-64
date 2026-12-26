@@ -342,28 +342,28 @@ void frame_parsed_parameters::override(const std::chrono::milliseconds& duration
 		const std::string& modifiers)
 {
 	if(!highlight.empty()) {
-		highlight_ratio_ = progressive_double(highlight,duration);
+		highlight_ratio_ = {highlight,duration};
 	} else if(duration != duration_){
-		highlight_ratio_ = progressive_double(highlight_ratio_.get_original(),duration);
+		highlight_ratio_ = {highlight_ratio_.get_original(),duration};
 	}
 
 	if(!offset.empty()) {
-		offset_ = progressive_double(offset,duration);
+		offset_ = {offset,duration};
 	} else if(duration != duration_){
-		offset_ = progressive_double(offset_.get_original(),duration);
+		offset_ = {offset_.get_original(),duration};
 	}
 
 	if(!blend_ratio.empty()) {
-		blend_ratio_ = progressive_double(blend_ratio,duration);
+		blend_ratio_ = {blend_ratio,duration};
 		blend_with_  = blend_color;
 	} else if(duration != duration_){
-		blend_ratio_ = progressive_double(blend_ratio_.get_original(),duration);
+		blend_ratio_ = {blend_ratio_.get_original(),duration};
 	}
 
 	if(!layer.empty()) {
-		drawing_layer_ = progressive_int(layer,duration);
+		drawing_layer_ = {layer,duration};
 	} else if(duration != duration_){
-		drawing_layer_ = progressive_int(drawing_layer_.get_original(),duration);
+		drawing_layer_ = {drawing_layer_.get_original(),duration};
 	}
 
 	if(!modifiers.empty()) {
@@ -371,16 +371,16 @@ void frame_parsed_parameters::override(const std::chrono::milliseconds& duration
 	}
 
 	if(duration != duration_) {
-		image_ = progressive_image(image_.get_original(), duration);
-		image_diagonal_ = progressive_image(image_diagonal_.get_original(), duration);
-		halo_ = progressive_string(halo_.get_original(), duration);
-		halo_x_ = progressive_int(halo_x_.get_original(), duration);
-		halo_y_ = progressive_int(halo_y_.get_original(), duration);
-		submerge_ = progressive_double(submerge_.get_original(), duration);
-		x_ = progressive_int(x_.get_original(), duration);
-		y_ = progressive_int(y_.get_original(), duration);
-		directional_x_ = progressive_int(directional_x_.get_original(), duration);
-		directional_y_ = progressive_int(directional_y_.get_original(), duration);
+		image_ = {image_.get_original(), duration};
+		image_diagonal_ = {image_diagonal_.get_original(), duration};
+		halo_ = {halo_.get_original(), duration};
+		halo_x_ = {halo_x_.get_original(), duration};
+		halo_y_ = {halo_y_.get_original(), duration};
+		submerge_ = {submerge_.get_original(), duration};
+		x_ = {x_.get_original(), duration};
+		y_ = {y_.get_original(), duration};
+		directional_x_ = {directional_x_.get_original(), duration};
+		directional_y_ = {directional_y_.get_original(), duration};
 		duration_ = duration;
 	}
 }
@@ -402,7 +402,7 @@ std::vector<std::string> frame_parsed_parameters::debug_strings() const
 	}
 
 	if(!image_mod_.empty()) {
-		v.emplace_back("image_mod=" + image_mod_);
+		v.emplace_back("image_mod=" + image_mod_.str());
 	}
 
 	if(!halo_.get_original().empty()) {
@@ -418,15 +418,15 @@ std::vector<std::string> frame_parsed_parameters::debug_strings() const
 	}
 
 	if(!halo_mod_.empty()) {
-		v.emplace_back("halo_mod=" + halo_mod_);
+		v.emplace_back("halo_mod=" + halo_mod_.str());
 	}
 
 	if(!sound_.empty()) {
-		v.emplace_back("sound=" + sound_);
+		v.emplace_back("sound=" + sound_.str());
 	}
 
 	if(!text_.empty()) {
-		v.emplace_back("text=" + text_);
+		v.emplace_back("text=" + text_.str());
 
 		if(text_color_) {
 			v.emplace_back("text_color=" + text_color_->to_rgba_string());

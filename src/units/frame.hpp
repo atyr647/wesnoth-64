@@ -171,36 +171,36 @@ public:
 private:
 	std::chrono::milliseconds duration_;
 
-	progressive_image image_;
-	progressive_image image_diagonal_;
+	optional_progressive<progressive_image> image_;
+	optional_progressive<progressive_image> image_diagonal_;
 
-	std::string image_mod_;
+	optional_string image_mod_;
 
-	progressive_string halo_;
-	progressive_int halo_x_;
-	progressive_int halo_y_;
+	optional_progressive<progressive_string> halo_;
+	optional_progressive<progressive_int> halo_x_;
+	optional_progressive<progressive_int> halo_y_;
 
-	std::string halo_mod_;
-	std::string sound_;
-	std::string text_;
+	optional_string halo_mod_;
+	optional_string sound_;
+	optional_string text_;
 
 	utils::optional<color_t> text_color_;
 	utils::optional<color_t> blend_with_;
 
-	progressive_double blend_ratio_;
-	progressive_double highlight_ratio_;
-	progressive_double offset_;
-	progressive_double submerge_;
-	progressive_int x_;
-	progressive_int y_;
-	progressive_int directional_x_;
-	progressive_int directional_y_;
+	optional_progressive<progressive_double> blend_ratio_;
+	optional_progressive<progressive_double> highlight_ratio_;
+	optional_progressive<progressive_double> offset_;
+	optional_progressive<progressive_double> submerge_;
+	optional_progressive<progressive_int> x_;
+	optional_progressive<progressive_int> y_;
+	optional_progressive<progressive_int> directional_x_;
+	optional_progressive<progressive_int> directional_y_;
 
 	boost::tribool auto_vflip_;
 	boost::tribool auto_hflip_;
 	boost::tribool primary_frame_;
 
-	progressive_int drawing_layer_;
+	optional_progressive<progressive_int> drawing_layer_;
 };
 
 /** Describes a unit's animation sequence. */
