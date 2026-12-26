@@ -86,6 +86,7 @@ typedef struct
 extern uint32_t n64_pager_lend_frames(uint32_t max_bytes) __attribute__((weak));
 extern void n64_pager_reclaim_frames(void) __attribute__((weak));
 static size_t s_lent;
+static volatile unsigned s_rsp_kicks;      /* rsp_wake_cb below */
 static void *s_render_data;
 /* CPU profile hook (src/n64/pager): dumped after each big frame (the map). */
 extern void n64_pager_profile_dump(const char* why) __attribute__((weak));
@@ -751,6 +752,13 @@ static int N64R_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd, 
     N64_Texture *want = renderer->target ? (N64_Texture *)renderer->target->driverdata : NULL;
     (void)vertsize;
     ++s_diag.queues;
+    {
+        static unsigned logged;
+        if (s_rsp_kicks != logged) {
+            logged = s_rsp_kicks;
+            debugf("[n64render] woke a sleeping RSP (%u so far)\n", logged);
+        }
+    }
 
     if (want != d->target || !d->attached) {
         detach(d);
@@ -1000,6 +1008,22 @@ static SDL_bool N64R_SupportsBlendMode(SDL_Renderer *renderer, SDL_BlendMode ble
     return blendMode == SDL_BLENDMODE_NONE || blendMode == SDL_BLENDMODE_BLEND || blendMode == SDL_BLENDMODE_ADD;
 }
 
+/* A lost wake-up: the RSP can execute the queue's "no more work" BREAK just
+   after the CPU's flush, and then sleeps with SIG_MORE set and commands
+   waiting, until libdragon's 200 ms wait gives up and calls it a crash (seen
+   on ares after some 20 minutes; SP status 0x7003). Restart it from exactly
+   that state: it resumes at the instruction that clears SIG_MORE and reads
+   the queue again. */
+static void rsp_wake_cb(int ovfl)
+{
+    (void)ovfl;
+    const uint32_t stuck = SP_STATUS_HALTED | SP_STATUS_BROKE | SP_STATUS_SIG7 /* SIG_MORE */;
+    if ((*SP_STATUS & stuck) == stuck) {
+        *SP_STATUS = SP_WSTATUS_CLEAR_HALT | SP_WSTATUS_CLEAR_BROKE;
+        ++s_rsp_kicks;
+    }
+}
+
 static SDL_Renderer *N64R_CreateRenderer(SDL_Window *window, Uint32 flags)
 {
     SDL_Renderer *renderer = (SDL_Renderer *)SDL_calloc(1, sizeof(*renderer));
@@ -1013,6 +1037,14 @@ static SDL_Renderer *N64R_CreateRenderer(SDL_Window *window, Uint32 flags)
         return NULL;
     }
     rdpq_init();
+    {
+        static SDL_bool watching;
+        if (!watching) {
+            watching = SDL_TRUE;
+            timer_init();
+            new_timer(TIMER_TICKS(20000), TF_CONTINUOUS, rsp_wake_cb);
+        }
+    }
     /* Texture memory: what the physical heap has left, keeping 512 KiB for
        everything else that needs DMA-able memory. */
     sys_get_heap_stats(&hs);
