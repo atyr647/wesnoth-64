@@ -83,13 +83,12 @@ change should be timed on its own.
 (less than the estimate). First map frame 506 s against 513 s for the build
 before it: no real difference from one run each.
 
-Of three long runs with the change, one passed, one hit the graphics timeout
-below, and one died about 800 s after the map with an error the crash screen
-swallowed (its own display_init failed). That one is unexplained; the pager now
-logs an exception before the crash screen runs.
+## Solved: the intermittent crashes
 
-## Open: intermittent crashes
-
-`RSP CRASH ... rspq_syncpoint_wait` seen several times, including in builds
-from before this change (during loading, and in texture eviction,
-SDL_n64render.c `evict`). Not diagnosed.
+Cause: the test runs' `--n64-watchdog` report printed from a timer interrupt.
+A stall over 200 ms between libdragon's last look at the RSP syncpoint and its
+clock read makes `rspq_syncpoint_wait` report a timeout although the RSP had
+finished. Late in the game the crash screen then cannot allocate its
+framebuffers, so it shows `__safe_buffer[i] != NULL` instead. A forced 300 ms
+stall in that window reproduces it. The report is now printed from the
+allocator. A normal boot never ran the watchdog.
