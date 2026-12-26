@@ -159,6 +159,9 @@ SECTIONS {
     /* ---------------- demand-paged image (ROM-resident) ---------------- */
     .paged 0xC0000000 : {
         __paged_start = .;
+        /* functions in use during loading and setup, side by side
+           (tools/n64-hot-text.py) */
+        INCLUDE n64_hot.ld
         *(.text)
         *(.text.*)
         *(.gnu.linkonce.t.*)

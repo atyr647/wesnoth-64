@@ -859,10 +859,11 @@ if(N64_BUILD)
     # initialisation; rename it so it does not collide with the entry point.
     set_source_files_properties(src/wesnoth.cpp PROPERTIES COMPILE_DEFINITIONS "main=wesnoth_main")
     add_dependencies(wesnoth_n64 libdragon_paged)
-    set_target_properties(wesnoth_n64 PROPERTIES LINK_DEPENDS ${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld)
+    set_target_properties(wesnoth_n64 PROPERTIES LINK_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld;${CMAKE_SOURCE_DIR}/cmake/n64_hot.ld")
     target_link_options(wesnoth_n64 PRIVATE
         -T ${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld
         -L${CMAKE_BINARY_DIR}
+        -L${CMAKE_SOURCE_DIR}/cmake
         -Wl,--wrap=__do_global_ctors
         -Wl,--wrap=__cxa_throw
         -Wl,--wrap=gettimeofday
@@ -998,6 +999,7 @@ if(N64_BUILD)
     target_link_options(wesnoth_n64_app_paged PRIVATE
         -T ${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld
         -L${CMAKE_BINARY_DIR}
+        -L${CMAKE_SOURCE_DIR}/cmake
         -Wl,--wrap=__do_global_ctors
         -Wl,--gc-sections
         -Wl,-Map=${CMAKE_BINARY_DIR}/wesnoth_n64_app_paged.map
@@ -1008,7 +1010,7 @@ if(N64_BUILD)
         ${N64_INST}/mips64-elf/lib/libdragonsys.a
         m c gcc
     )
-    set_target_properties(wesnoth_n64_app_paged PROPERTIES LINK_DEPENDS ${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld)
+    set_target_properties(wesnoth_n64_app_paged PROPERTIES LINK_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/n64_paged.ld;${CMAKE_SOURCE_DIR}/cmake/n64_hot.ld")
 
     # ROMFS blob built by tools/n64-asset-pipeline (see tools/n64-build-romfs.sh).
     # Without it the ROM still builds, but n64_romfs_init() fails at boot.
