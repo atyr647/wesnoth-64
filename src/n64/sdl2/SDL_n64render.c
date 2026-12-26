@@ -900,21 +900,33 @@ static void draw_cursor(N64_RenderData *d)
 void n64_render_try_lend(void)
 {
     N64_RenderData *d = (N64_RenderData *)s_render_data;
-    if (!d || s_lent || !n64_pager_lend_frames) return;
+    const size_t max_loan = 1536u << 10;            /* what the pager can take */
+    const size_t keep = 128u << 10;
+    if (!d || !n64_pager_lend_frames) return;
+    if (s_lent) {
+        /* Lending less than it could, and textures are in the way again. */
+        if (s_lent >= max_loan || !d->used) return;
+        n64_pager_reclaim_frames();
+        s_lent = 0;
+    }
     /* Make the room first: the loading screen's own textures fill most of the
        budget, and between its redraws (the scenario's start events run for
-       minutes without one) they are dead weight. They come back from their
-       CPU copies the next time they are drawn. */
+       minutes without one) they are dead weight. So is the draw target: all
+       of them come back from their CPU copies the next time they are used. */
     {
-        const size_t keep = 128u << 10;
+        N64_Texture *target = d->target;
         N64_Texture *t = d->lru_tail;
+        if (target && target->gpu.buffer && target->cpu_stale && !target->cpu)
+            target->cpu = (Uint8 *)SDL_malloc((size_t)target->sw * target->sh * 4);
+        /* Without somewhere to save its pixels the target has to stay. */
+        if (!target || !target->cpu_stale || target->cpu) d->target = NULL;
         while (t) {
             N64_Texture *prev = t->prev;
             if (t != d->target) evict(d, t);
             t = prev;
         }
+        d->target = target;
         if (d->used + keep >= d->budget) return;
-        /* The draw target stays: lend what the budget has left around it. */
         s_lent = n64_pager_lend_frames((uint32_t)(d->budget - d->used - keep));
     }
     {
