@@ -103,3 +103,19 @@ so the second route is still unidentified.
 
 **4. Translatable strings** (tstring): 22536 -> 22097 KiB, 440 KiB. Ran to
 1474 s without a crash.
+
+The second route, seen with the message logging at 1414 s: RSP halted and
+broke at pc 0x018 with SIG_MORE set (SP status 0x7003), RDP idle: queued
+commands and nobody to run them. A 20 ms timer (SDL_n64render.c,
+`rsp_wake_cb`) restarts it from that state and counts. Two runs with it (to
+1966 s and 2033 s) neither crashed nor counted a single restart, so the fix is
+still unproven.
+
+## Setup scripts
+
+Heir to the Throne 1, prestart events, ares: 249 s, of which 179 s paging.
+`spawn_npcs` creates 18 units (31 s), then `store_npcs` stores, edits and
+rebuilds them through `{MODIFY_UNIT}` (`[unstore_unit]` x54: 53 s,
+`[store_unit]` x55: 26 s, `[foreach]` itself: 31 s). Stock WML, left as is.
+Lending the renderer's draw target too (loan 1024 -> 1536 KiB while nothing is
+drawn): 217 s, first map frame 473 to 482 s (was 509).
