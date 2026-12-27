@@ -154,6 +154,7 @@ static void detach(N64_RenderData *d)
 
 /* Copy a target's RDRAM contents back to its CPU copy (alpha merged). */
 static void merge_alpha(N64_Texture *t);
+static void widen(N64_RenderData *d, N64_Texture *t);
 static void download(N64_Texture *t)
 {
     int y;
@@ -368,22 +369,6 @@ static int N64R_CreateTexture(SDL_Renderer *renderer, SDL_Texture *texture)
     }
     texture->driverdata = t;
     return 0;
-}
-
-/* Back to RGBA32 for a target that needs alpha; its pixels move to the CPU
-   copy and return the next time it is used. */
-static void widen(N64_RenderData *d, N64_Texture *t)
-{
-    if (t->gpu.buffer) {
-        if (d->target == t) { detach(d); d->target = NULL; }
-        rspq_wait();
-        download(t);
-        surface_free(&t->gpu);
-        t->gpu.buffer = NULL;
-        d->used -= tex_bytes(t);
-        lru_unlink(d, t);
-    }
-    t->px16 = SDL_FALSE;
 }
 
 static int N64R_UpdateTexture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *rect,
@@ -643,9 +628,58 @@ static SDL_bool alpha_pass(N64_RenderData *d, SDL_BlendMode b)
     return d->target && d->target->track_alpha && (b == SDL_BLENDMODE_BLEND || b == SDL_BLENDMODE_NONE);
 }
 
+/* Back to RGBA32 for a target that needs alpha; its pixels move to the CPU
+   copy and return the next time it is used. */
+static void widen(N64_RenderData *d, N64_Texture *t)
+{
+    if (t->gpu.buffer) {
+        if (d->target == t) { detach(d); d->target = NULL; }
+        rspq_wait();
+        download(t);
+        surface_free(&t->gpu);
+        t->gpu.buffer = NULL;
+        d->used -= tex_bytes(t);
+        lru_unlink(d, t);
+    }
+    t->px16 = SDL_FALSE;
+}
+
+/* The current target is about to be given a non-opaque colour: its alpha
+   matters when it is composited later (GUI window buffers), so make it RGBA32
+   and start tracking it. The main screen buffers are only ever filled opaque
+   and need neither. False if the target can no longer be held. */
+static SDL_bool want_alpha(N64_RenderData *d)
+{
+    N64_Texture *t = d->target;
+    if (!t) return SDL_TRUE;
+    if (t->px16) {
+        widen(d, t);
+        d->target = t;
+        if (!resident(d, t)) { d->target = NULL; return SDL_FALSE; }
+    }
+    if (!t->track_alpha) {
+        const size_t extra = (size_t)t->sw * t->sh * 2;
+        int y;
+        detach(d);
+        make_room(d, extra, t);
+        t->alpha = surface_alloc(FMT_RGBA16, t->sw, t->sh);
+        if (t->alpha.buffer) {
+            /* what is there already is opaque */
+            for (y = 0; y < t->sh; ++y)
+                SDL_memset((Uint8 *)t->alpha.buffer + y * t->alpha.stride, 0xff, t->sw * 2);
+            d->used += extra;
+            t->track_alpha = SDL_TRUE;
+        }
+    }
+    attach_target(d, t);
+    return SDL_TRUE;
+}
+
 static void fill_rects(N64_RenderData *d, const SDL_FRect *r, int n, SDL_Color c, SDL_BlendMode b)
 {
     int pass, i;
+    /* draw::clear() is a transparent fill with no blending, not a clear */
+    if (b == SDL_BLENDMODE_NONE && c.a < 255 && !want_alpha(d)) return;
     for (pass = 0; pass < 2; ++pass) {
         if (pass == 1) {
             if (!alpha_pass(d, b)) break;
@@ -680,26 +714,7 @@ static void fill_rects(N64_RenderData *d, const SDL_FRect *r, int n, SDL_Color c
 
 static void clear(N64_RenderData *d, SDL_Color c)
 {
-    /* A target cleared to a non-opaque colour is one whose alpha matters when
-       it is composited later (GUI window buffers): start tracking it. The
-       main screen buffer is only ever cleared opaque and needs none. */
-    if (d->target && d->target->px16 && c.a < 255) {
-        N64_Texture *t = d->target;
-        widen(d, t);
-        d->target = t;
-        if (!resident(d, t)) { d->target = NULL; return; }
-    }
-    if (d->target && !d->target->track_alpha && c.a < 255) {
-        N64_Texture *t = d->target;
-        const size_t extra = (size_t)t->sw * t->sh * 2;
-        detach(d);
-        make_room(d, extra, t);
-        t->alpha = surface_alloc(FMT_RGBA16, t->sw, t->sh);
-        if (t->alpha.buffer) {
-            d->used += extra;
-            t->track_alpha = SDL_TRUE;
-        }
-    }
+    if (c.a < 255 && !want_alpha(d)) return;
     attach_target(d, d->target);
     rdpq_set_scissor(0, 0, d->target ? d->target->sw : N64R_OUT_W, d->target ? d->target->sh : N64R_PHYS_H);
     rdpq_set_mode_fill(RGBA32(c.r, c.g, c.b, c.a));
