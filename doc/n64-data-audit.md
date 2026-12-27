@@ -138,3 +138,19 @@ Still ~2.3 s of each frame is in the pager.
 Screens now lack faint leftover content that older builds showed in black map
 areas. Likely cause (inferred, not compared with stock): the RGBA32 map buffer
 held RDP coverage in its alpha byte, so blits blended with the previous frame.
+
+## Idle redraw: static terrain walk
+
+Only 11 of 89 visible hexes animate in this scene, but update_animation()
+visited (and wrote to) every image of every visible hex each frame. Tiles
+whose images are all static are now skipped.
+
+| idle redraw (ares, mean of 60 frames) | before | after |
+|---|---|---|
+| frame time | 2.65 s | 2.35 s |
+| heap referenced | 4.4 MB | 4.1 MB |
+| page faults | 464 | 431 |
+
+Profiler note: code that an interrupt runs from swappable memory skews the
+samples, which are read from EPC (rsp_wake_cb showed as the top cost; it is
+now resident).
