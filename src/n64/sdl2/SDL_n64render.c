@@ -52,6 +52,12 @@ typedef struct N64_Texture
     float fx, fy;             /* stored / SDL size */
     SDL_bool target;
     SDL_bool track_alpha;
+    /* gpu is RGBA16: an opaque off-screen buffer. The display is 16 bits, and
+       two screen-sized RGBA32 buffers alone overflowed the texture budget, so
+       every texture was reloaded from swapped memory on every frame. Such a
+       target's alpha reads as opaque; it goes back to RGBA32 the first time it
+       is cleared to anything else, or given pixels. */
+    SDL_bool px16;
     Uint8 *cpu;               /* stored pixels, RGBA32 (R,G,B,A bytes), sw*sh*4 */
     Uint8 *staging;           /* SDL-size pixels while locked */
     SDL_Rect locked;
@@ -96,7 +102,30 @@ static struct { unsigned copies, skipped, skip_room, skip_self, skip_tiny, fills
 
 static size_t tex_bytes(const N64_Texture *t)
 {
-    return (size_t)t->sw * t->sh * 4 + (t->track_alpha ? (size_t)t->sw * t->sh * 2 : 0);
+    return (size_t)t->sw * t->sh * (t->px16 ? 2 : 4) + (t->track_alpha ? (size_t)t->sw * t->sh * 2 : 0);
+}
+
+/* Copy row y between the RGBA32 CPU copy and the RDRAM surface. */
+static void row_to_gpu(N64_Texture *t, int y)
+{
+    Uint8 *g = (Uint8 *)t->gpu.buffer + y * t->gpu.stride;
+    const Uint8 *c = t->cpu + y * t->sw * 4;
+    if (!t->px16) { SDL_memcpy(g, c, t->sw * 4); return; }
+    for (int x = 0; x < t->sw; ++x, c += 4)
+        ((uint16_t *)g)[x] = (uint16_t)(((c[0] >> 3) << 11) | ((c[1] >> 3) << 6) | ((c[2] >> 3) << 1) | 1);
+}
+
+static void row_from_gpu(N64_Texture *t, int y)
+{
+    const Uint8 *g = (const Uint8 *)t->gpu.buffer + y * t->gpu.stride;
+    Uint8 *c = t->cpu + y * t->sw * 4;
+    if (!t->px16) { SDL_memcpy(c, g, t->sw * 4); return; }
+    for (int x = 0; x < t->sw; ++x, c += 4) {
+        const uint16_t v = ((const uint16_t *)g)[x];
+        const unsigned r = (v >> 11) & 31, gg = (v >> 6) & 31, b = (v >> 1) & 31;
+        c[0] = (Uint8)((r << 3) | (r >> 2)); c[1] = (Uint8)((gg << 3) | (gg >> 2));
+        c[2] = (Uint8)((b << 3) | (b >> 2)); c[3] = 255;
+    }
 }
 
 static void lru_unlink(N64_RenderData *d, N64_Texture *t)
@@ -133,7 +162,7 @@ static void download(N64_Texture *t)
     if (!t->cpu) return;
     merge_alpha(t);
     for (y = 0; y < t->sh; ++y)
-        SDL_memcpy(t->cpu + y * t->sw * 4, (Uint8 *)t->gpu.buffer + y * t->gpu.stride, t->sw * 4);
+        row_from_gpu(t, y);
     t->cpu_stale = SDL_FALSE;
 }
 
@@ -177,7 +206,7 @@ static SDL_bool resident(N64_RenderData *d, N64_Texture *t)
         if (t->gpu_stale && t->cpu) {
             rspq_wait();
             for (y = 0; y < t->sh; ++y)
-                SDL_memcpy((Uint8 *)t->gpu.buffer + y * t->gpu.stride, t->cpu + y * t->sw * 4, t->sw * 4);
+                row_to_gpu(t, y);
             t->gpu_stale = SDL_FALSE;
         }
         return SDL_TRUE;
@@ -197,7 +226,7 @@ static SDL_bool resident(N64_RenderData *d, N64_Texture *t)
        the allocation succeeds (or nothing is left to evict). */
     for (;;) {
         N64_Texture *victim;
-        t->gpu = surface_alloc(FMT_RGBA32, t->sw, t->sh);
+        t->gpu = surface_alloc(t->px16 ? FMT_RGBA16 : FMT_RGBA32, t->sw, t->sh);
         if (t->gpu.buffer && t->track_alpha) {
             t->alpha = surface_alloc(FMT_RGBA16, t->sw, t->sh);
             if (!t->alpha.buffer) { surface_free(&t->gpu); t->gpu.buffer = NULL; }
@@ -225,7 +254,7 @@ static SDL_bool resident(N64_RenderData *d, N64_Texture *t)
     lru_push_front(d, t);
     if (t->cpu) {
         for (y = 0; y < t->sh; ++y)
-            SDL_memcpy((Uint8 *)t->gpu.buffer + y * t->gpu.stride, t->cpu + y * t->sw * 4, t->sw * 4);
+            row_to_gpu(t, y);
         if (t->alpha.buffer) {
             /* rebuild the alpha surface from the stored alpha bytes */
             int x;
@@ -239,7 +268,7 @@ static SDL_bool resident(N64_RenderData *d, N64_Texture *t)
             }
         }
     } else {
-        for (y = 0; y < t->sh; ++y) SDL_memset((Uint8 *)t->gpu.buffer + y * t->gpu.stride, 0, t->sw * 4);
+        for (y = 0; y < t->sh; ++y) SDL_memset((Uint8 *)t->gpu.buffer + y * t->gpu.stride, 0, t->sw * (t->px16 ? 2 : 4));
         if (t->alpha.buffer)
             for (y = 0; y < t->sh; ++y) SDL_memset((Uint8 *)t->alpha.buffer + y * t->alpha.stride, 0, t->sw * 2);
     }
@@ -332,6 +361,7 @@ static int N64R_CreateTexture(SDL_Renderer *renderer, SDL_Texture *texture)
     if (t->sw < 1) t->sw = 1;
     if (t->sh < 1) t->sh = 1;
     t->track_alpha = SDL_FALSE;      /* enabled by the first transparent clear */
+    t->px16 = t->target;
     if (!t->target) {
         t->cpu = (Uint8 *)SDL_calloc((size_t)t->sw * t->sh, 4);
         if (!t->cpu) { SDL_free(t); return SDL_OutOfMemory(); }
@@ -340,16 +370,32 @@ static int N64R_CreateTexture(SDL_Renderer *renderer, SDL_Texture *texture)
     return 0;
 }
 
+/* Back to RGBA32 for a target that needs alpha; its pixels move to the CPU
+   copy and return the next time it is used. */
+static void widen(N64_RenderData *d, N64_Texture *t)
+{
+    if (t->gpu.buffer) {
+        if (d->target == t) { detach(d); d->target = NULL; }
+        rspq_wait();
+        download(t);
+        surface_free(&t->gpu);
+        t->gpu.buffer = NULL;
+        d->used -= tex_bytes(t);
+        lru_unlink(d, t);
+    }
+    t->px16 = SDL_FALSE;
+}
+
 static int N64R_UpdateTexture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *rect,
                               const void *pixels, int pitch)
 {
     N64_Texture *t = (N64_Texture *)texture->driverdata;
-    (void)renderer;
     if (!t->cpu && t->gpu.buffer) {
         /* resident target without a CPU copy: fetch its current contents */
         rspq_wait();
         download(t);
     }
+    if (t->px16) widen((N64_RenderData *)renderer->driverdata, t);
     if (!t->cpu) {
         t->cpu = (Uint8 *)SDL_calloc((size_t)t->sw * t->sh, 4);
         if (!t->cpu) return SDL_OutOfMemory();
@@ -637,6 +683,12 @@ static void clear(N64_RenderData *d, SDL_Color c)
     /* A target cleared to a non-opaque colour is one whose alpha matters when
        it is composited later (GUI window buffers): start tracking it. The
        main screen buffer is only ever cleared opaque and needs none. */
+    if (d->target && d->target->px16 && c.a < 255) {
+        N64_Texture *t = d->target;
+        widen(d, t);
+        d->target = t;
+        if (!resident(d, t)) { d->target = NULL; return; }
+    }
     if (d->target && !d->target->track_alpha && c.a < 255) {
         N64_Texture *t = d->target;
         const size_t extra = (size_t)t->sw * t->sh * 2;
@@ -720,8 +772,10 @@ static void copy(N64_RenderData *d, SDL_Texture *texture, const N64_CopyCmd *c, 
             set_scissor(d);
             rdpq_set_mode_standard();
             rdpq_mode_combiner(b == SDL_BLENDMODE_NONE
-                ? RDPQ_COMBINER1((ONE, 0, TEX0_ALPHA, 0), (0, 0, 0, ONE))
-                : RDPQ_COMBINER1((0, 0, 0, ONE), (TEX0, 0, PRIM, 0)));
+                ? (t->px16 ? RDPQ_COMBINER1((0, 0, 0, ONE), (0, 0, 0, ONE))
+                           : RDPQ_COMBINER1((ONE, 0, TEX0_ALPHA, 0), (0, 0, 0, ONE)))
+                : (t->px16 ? RDPQ_COMBINER1((0, 0, 0, ONE), (0, 0, 0, PRIM))
+                           : RDPQ_COMBINER1((0, 0, 0, ONE), (TEX0, 0, PRIM, 0))));
             rdpq_set_prim_color(RGBA32(255, 255, 255, mod.a));
             d->target->alpha_dirty = SDL_TRUE;
         } else {
@@ -729,8 +783,11 @@ static void copy(N64_RenderData *d, SDL_Texture *texture, const N64_CopyCmd *c, 
             set_scissor(d);
             rdpq_set_mode_standard();
             if (modulate) {
-                rdpq_mode_combiner(RDPQ_COMBINER1((TEX0, 0, PRIM, 0), (TEX0, 0, PRIM, 0)));
+                rdpq_mode_combiner(t->px16 ? RDPQ_COMBINER1((TEX0, 0, PRIM, 0), (0, 0, 0, PRIM))
+                                           : RDPQ_COMBINER1((TEX0, 0, PRIM, 0), (TEX0, 0, PRIM, 0)));
                 rdpq_set_prim_color(RGBA32(mod.r, mod.g, mod.b, mod.a));
+            } else if (t->px16) {
+                rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, TEX0), (0, 0, 0, ONE)));
             } else {
                 rdpq_mode_combiner(RDPQ_COMBINER_TEX);
             }
@@ -852,7 +909,10 @@ static int N64R_RenderReadPixels(SDL_Renderer *renderer, const SDL_Rect *rect, U
             Uint8 r = 0, g = 0, b = 0, a = 255;
             if (d->target) {
                 N64_Texture *t = d->target;
-                if (px < t->sw && py < t->sh) {
+                if (px < t->sw && py < t->sh && t->px16) {
+                    const uint16_t v = *(const uint16_t *)((const Uint8 *)t->gpu.buffer + py * t->gpu.stride + px * 2);
+                    r = (Uint8)(((v >> 11) & 31) << 3); g = (Uint8)(((v >> 6) & 31) << 3); b = (Uint8)(((v >> 1) & 31) << 3);
+                } else if (px < t->sw && py < t->sh) {
                     const Uint8 *s = (const Uint8 *)t->gpu.buffer + py * t->gpu.stride + px * 4;
                     r = s[0]; g = s[1]; b = s[2]; a = s[3];
                 }
