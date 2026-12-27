@@ -119,3 +119,22 @@ rebuilds them through `{MODIFY_UNIT}` (`[unstore_unit]` x54: 53 s,
 `[store_unit]` x55: 26 s, `[foreach]` itself: 31 s). Stock WML, left as is.
 Lending the renderer's draw target too (loan 1024 -> 1536 KiB while nothing is
 drawn): 217 s, first map frame 473 to 482 s (was 509).
+
+## Idle redraw: texture thrash
+
+An idle map redraw used 2303 KiB of textures (two 640x240 RGBA32 buffers are
+1200 KiB of it) against a 1766 KiB budget, so LRU eviction reloaded every
+texture from swapped heap on every frame. Off-screen buffers that stay opaque
+are now RGBA16, like the display.
+
+| idle redraw (ares) | before | after |
+|---|---|---|
+| frame time | ~4.2 s | ~2.6 s |
+| heap referenced | ~7.1 MB | ~4.4 MB |
+| page faults | ~700 | ~465 |
+
+Still ~2.3 s of each frame is in the pager.
+
+Screens now lack faint leftover content that older builds showed in black map
+areas. Likely cause (inferred, not compared with stock): the RGBA32 map buffer
+held RDP coverage in its alpha byte, so blits blended with the previous frame.
