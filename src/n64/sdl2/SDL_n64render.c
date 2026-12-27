@@ -1089,6 +1089,7 @@ static SDL_bool N64R_SupportsBlendMode(SDL_Renderer *renderer, SDL_BlendMode ble
    on ares after some 20 minutes; SP status 0x7003). Restart it from exactly
    that state: it resumes at the instruction that clears SIG_MORE and reads
    the queue again. */
+__attribute__((section("keep.text.rsp_wake_cb")))   /* resident: an interrupt runs it */
 static void rsp_wake_cb(int ovfl)
 {
     (void)ovfl;

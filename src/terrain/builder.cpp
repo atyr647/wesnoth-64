@@ -97,6 +97,7 @@ void terrain_builder::tile::rebuild_cache(const std::string& tod, logs* log)
 {
 	images_background.clear();
 	images_foreground.clear();
+	images_static = false;
 
 	if(!sorted_images) {
 		// sort images by their layer (and basey)
@@ -176,6 +177,7 @@ void terrain_builder::tile::clear()
 	sorted_images = false;
 	images_foreground.clear();
 	images_background.clear();
+	images_static = false;
 	last_tod = "invalid_tod";
 }
 
@@ -338,17 +340,21 @@ bool terrain_builder::update_animation(const map_location& loc)
 	bool changed = false;
 
 	tile& btile = tile_map_[loc];
+	if(btile.images_static)
+		return false;
 
-	for(animated<image::locator>& a : btile.images_background) {
-		if(a.need_update())
-			changed = true;
-		a.update_last_draw_time();
+	bool all_static = true;
+	for(imagelist* list : {&btile.images_background, &btile.images_foreground}) {
+		for(animated<image::locator>& a : *list) {
+			if(a.need_update())
+				changed = true;
+			a.update_last_draw_time();
+			// update_last_draw_time() has cleared any forced first update
+			all_static &= a.does_not_change();
+		}
 	}
-	for(animated<image::locator>& a : btile.images_foreground) {
-		if(a.need_update())
-			changed = true;
-		a.update_last_draw_time();
-	}
+	// after a forced update this frame still returns true; later ones are skipped
+	btile.images_static = all_static;
 
 	return changed;
 }
@@ -361,6 +367,7 @@ void terrain_builder::rebuild_terrain(const map_location& loc)
 		// btile.images.clear();
 		btile.images_foreground.clear();
 		btile.images_background.clear();
+		btile.images_static = false;
 		const std::string filename = map().get_terrain_info(loc).minimap_image();
 
 		if(!filename.empty()) {

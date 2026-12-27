@@ -379,6 +379,9 @@ public:
 		 * it is built once, and on-demand.
 		 */
 		imagelist images_background;
+		/** No image above can change: update_animation() need not visit them,
+		 * which every frame would pull all of them into memory. */
+		bool images_static = false;
 		/**
 		 * The time-of-day to which the image caches correspond.
 		 */
